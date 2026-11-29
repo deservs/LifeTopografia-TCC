@@ -88,7 +88,7 @@ function App() {
               </Route>
 
               <Route element={<AdminRoute />}>
-                <Route path="/teste" element={<Teste />} />
+                <Route path="/gerar-dxf" element={<Teste />} />
                 <Route
                   path="/admin/usuarios"
                   element={

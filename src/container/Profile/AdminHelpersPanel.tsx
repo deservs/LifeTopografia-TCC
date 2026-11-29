@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { apiRequest } from "../../lib/apiClient";
+import type { HelperPermissions } from "../../types/auth.types";
 
-type PermissionKey =
-  | "usuarios_leitura"
-  | "usuarios_edicao"
-  | "matriculas_ocr"
-  | "dxf_arquivos"
-  | "chat_suporte";
+type PermissionKey = keyof HelperPermissions;
 
 interface PermissionOption {
   key: PermissionKey;
@@ -31,8 +28,16 @@ interface AdminHelper {
   id: string;
   name: string;
   email: string;
-  status: "ATIVO" | "PENDENTE";
+  status: "ATIVO" | "PENDENTE" | "AFASTADO";
   rules: HelperPermissionRule[];
+}
+
+interface BackendHelperPermissionsRow {
+  id: string;
+  name: string;
+  email: string;
+  status: "ATIVO" | "PENDENTE" | "AFASTADO" | "EXCLUIDO";
+  permissions: HelperPermissions;
 }
 
 interface FeedbackState {
@@ -41,20 +46,52 @@ interface FeedbackState {
 }
 
 const PERMISSION_OPTIONS: readonly PermissionOption[] = [
-  { key: "usuarios_leitura", label: "Visualizar cadastro de usuários" },
-  { key: "usuarios_edicao", label: "Editar / inativar usuários" },
-  { key: "matriculas_ocr", label: "Revisar matrículas e OCR" },
-  { key: "dxf_arquivos", label: "Acessar / baixar arquivos DXF" },
-  { key: "chat_suporte", label: "Responder chat de suporte" },
+  { key: "visualizar_cadastro_users", label: "Visualizar cadastro de usuários" },
+  { key: "editar_inativar_users", label: "Editar / inativar usuários" },
+  { key: "revisar_matricula_ocr", label: "Revisar matrículas e OCR" },
+  { key: "acessar_baixar_arquivos", label: "Acessar / baixar arquivos DXF" },
+  { key: "responder_chat", label: "Responder chat de suporte" },
+  { key: "criar_editar_faq", label: "Criar / editar FAQ" },
 ];
 
 const PERMISSION_LABELS: Record<PermissionKey, string> = {
-  usuarios_leitura: "Visualizar cadastro de usuários",
-  usuarios_edicao: "Editar / inativar usuários",
-  matriculas_ocr: "Revisar matrículas e OCR",
-  dxf_arquivos: "Acessar / baixar arquivos DXF",
-  chat_suporte: "Responder chat de suporte",
+  visualizar_cadastro_users: "Visualizar cadastro de usuários",
+  editar_inativar_users: "Editar / inativar usuários",
+  revisar_matricula_ocr: "Revisar matrículas e OCR",
+  acessar_baixar_arquivos: "Acessar / baixar arquivos DXF",
+  responder_chat: "Responder chat de suporte",
+  criar_editar_faq: "Criar / editar FAQ",
 };
+
+const EMPTY_PERMISSIONS: HelperPermissions = {
+  visualizar_cadastro_users: false,
+  revisar_matricula_ocr: false,
+  responder_chat: false,
+  editar_inativar_users: false,
+  acessar_baixar_arquivos: false,
+  criar_editar_faq: false,
+};
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function permissionsObjToKeys(perms: HelperPermissions): PermissionKey[] {
+  return PERMISSION_OPTIONS.map((opt) => opt.key).filter((key) =>
+    Boolean(perms[key]),
+  );
+}
+
+function rulesToPermissionsObj(
+  rules: HelperPermissionRule[],
+): HelperPermissions {
+  const result: HelperPermissions = { ...EMPTY_PERMISSIONS };
+  for (const rule of rules) {
+    for (const key of rule.permissions) {
+      result[key] = true;
+    }
+  }
+  return result;
+}
 
 const TARGET_SCOPE_OPTIONS: readonly TargetScopeOption[] = [
   {
@@ -95,14 +132,14 @@ const INITIAL_HELPERS: AdminHelper[] = [
         scopeId: "global",
         scopeLabel: "Global",
         isGlobal: true,
-        permissions: ["usuarios_leitura", "chat_suporte"],
+        permissions: ["visualizar_cadastro_users", "responder_chat"],
       },
       {
         id: "rule-2",
         scopeId: "client-alpha",
         scopeLabel: "Construtora Alpha — CNPJ 12.345.678/0001-90",
         isGlobal: false,
-        permissions: ["matriculas_ocr", "dxf_arquivos"],
+        permissions: ["revisar_matricula_ocr", "acessar_baixar_arquivos"],
       },
     ],
   },
@@ -147,10 +184,55 @@ export default function AdminHelpersPanel() {
     PermissionKey[]
   >([]);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [savingPermissions, setSavingPermissions] = useState(false);
   const feedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    let active = true;
+
+    async function loadHelpers() {
+      const response = await apiRequest<BackendHelperPermissionsRow[]>(
+        "/api/admin/helpers/permissions",
+      );
+      if (!active || !response.ok || response.data.length === 0) return;
+
+      const mapped: AdminHelper[] = response.data.map((row) => {
+        const permKeys = permissionsObjToKeys(row.permissions);
+        return {
+          id: row.id,
+          name: row.name,
+          email: row.email,
+          status:
+            row.status === "PENDENTE" || row.status === "AFASTADO"
+              ? row.status
+              : "ATIVO",
+          rules:
+            permKeys.length > 0
+              ? [
+                  {
+                    id: `rule-${row.id}-global`,
+                    scopeId: "global",
+                    scopeLabel: "Global",
+                    isGlobal: true,
+                    permissions: permKeys,
+                  },
+                ]
+              : [],
+        };
+      });
+
+      setHelpers(mapped);
+      setSelectedHelperId((current) =>
+        current && mapped.some((item) => item.id === current)
+          ? current
+          : (mapped[0]?.id ?? null),
+      );
+    }
+
+    void loadHelpers();
+
     return () => {
+      active = false;
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
       }
@@ -232,9 +314,54 @@ export default function AdminHelpersPanel() {
     );
   }
 
+  async function persistHelperPermissions(
+    helperId: string,
+    rules: HelperPermissionRule[],
+    previousHelpers: AdminHelper[],
+    successMessage: string,
+  ) {
+    if (!UUID_REGEX.test(helperId)) {
+      showFeedback(successMessage);
+      return;
+    }
+
+    setSavingPermissions(true);
+    try {
+      const payload = rulesToPermissionsObj(rules);
+      const response = await apiRequest<HelperPermissions>(
+        `/api/admin/helpers/${encodeURIComponent(helperId)}/permissions`,
+        {
+          method: "PUT",
+          body: payload,
+        },
+      );
+
+      if (!response.ok) {
+        setHelpers(previousHelpers);
+        showFeedback(
+          response.message ?? "Não foi possível salvar as permissões.",
+          true,
+        );
+        return;
+      }
+
+      showFeedback(successMessage);
+    } catch (err) {
+      setHelpers(previousHelpers);
+      showFeedback(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível salvar as permissões.",
+        true,
+      );
+    } finally {
+      setSavingPermissions(false);
+    }
+  }
+
   function handleAddRule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedHelper) return;
+    if (!selectedHelper || savingPermissions) return;
 
     if (selectedPermissions.length === 0) {
       showFeedback(
@@ -251,46 +378,50 @@ export default function AdminHelpersPanel() {
       (rule) => rule.scopeId === scope.id,
     );
 
-    setHelpers((previous) =>
-      previous.map((helper) => {
-        if (helper.id !== selectedHelper.id) return helper;
+    const previousHelpers = helpers;
+    let updatedRules: HelperPermissionRule[] = [];
 
-        if (hasExistingScopeRule) {
-          return {
-            ...helper,
-            rules: helper.rules.map((rule) => {
-              if (rule.scopeId !== scope.id) return rule;
-              const merged = PERMISSION_OPTIONS.map((opt) => opt.key).filter(
-                (key) =>
-                  rule.permissions.includes(key) ||
-                  selectedPermissions.includes(key),
-              );
-              return { ...rule, permissions: merged };
-            }),
-          };
-        }
+    const nextHelpers = helpers.map((helper) => {
+      if (helper.id !== selectedHelper.id) return helper;
 
-        const orderedPermissions = PERMISSION_OPTIONS.map(
-          (opt) => opt.key,
-        ).filter((key) => selectedPermissions.includes(key));
+      if (hasExistingScopeRule) {
+        updatedRules = helper.rules.map((rule) => {
+          if (rule.scopeId !== scope.id) return rule;
+          const merged = PERMISSION_OPTIONS.map((opt) => opt.key).filter(
+            (key) =>
+              rule.permissions.includes(key) ||
+              selectedPermissions.includes(key),
+          );
+          return { ...rule, permissions: merged };
+        });
+        return { ...helper, rules: updatedRules };
+      }
 
-        const newRule: HelperPermissionRule = {
-          id: `rule-${crypto.randomUUID()}`,
-          scopeId: scope.id,
-          scopeLabel: scope.shortLabel,
-          isGlobal: scope.isGlobal,
-          permissions: orderedPermissions,
-        };
+      const orderedPermissions = PERMISSION_OPTIONS.map(
+        (opt) => opt.key,
+      ).filter((key) => selectedPermissions.includes(key));
 
-        return {
-          ...helper,
-          rules: [...helper.rules, newRule],
-        };
-      }),
-    );
+      const newRule: HelperPermissionRule = {
+        id: `rule-${crypto.randomUUID()}`,
+        scopeId: scope.id,
+        scopeLabel: scope.shortLabel,
+        isGlobal: scope.isGlobal,
+        permissions: orderedPermissions,
+      };
 
+      updatedRules = [...helper.rules, newRule];
+      return {
+        ...helper,
+        rules: updatedRules,
+      };
+    });
+
+    setHelpers(nextHelpers);
     setSelectedPermissions([]);
-    showFeedback(
+    void persistHelperPermissions(
+      selectedHelper.id,
+      updatedRules,
+      previousHelpers,
       hasExistingScopeRule
         ? "Permissão atualizada com sucesso para o escopo selecionado."
         : "Permissão adicionada com sucesso.",
@@ -298,17 +429,26 @@ export default function AdminHelpersPanel() {
   }
 
   function handleRemoveRule(helperId: string, ruleId: string) {
-    setHelpers((previous) =>
-      previous.map((helper) =>
-        helper.id === helperId
-          ? {
-              ...helper,
-              rules: helper.rules.filter((rule) => rule.id !== ruleId),
-            }
-          : helper,
-      ),
+    if (savingPermissions) return;
+    const previousHelpers = helpers;
+    let updatedRules: HelperPermissionRule[] = [];
+
+    const nextHelpers = helpers.map((helper) => {
+      if (helper.id !== helperId) return helper;
+      updatedRules = helper.rules.filter((rule) => rule.id !== ruleId);
+      return {
+        ...helper,
+        rules: updatedRules,
+      };
+    });
+
+    setHelpers(nextHelpers);
+    void persistHelperPermissions(
+      helperId,
+      updatedRules,
+      previousHelpers,
+      "Regra de permissão removida com sucesso.",
     );
-    showFeedback("Regra de permissão removida com sucesso.");
   }
 
   return (

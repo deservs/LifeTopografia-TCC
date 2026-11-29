@@ -1,123 +1,72 @@
 import {
-  useState,
-  useRef,
+  useCallback,
   useEffect,
-  type FormEvent,
+  useMemo,
+  useRef,
+  useState,
   type ChangeEvent,
   type ClipboardEvent,
+  type FormEvent,
 } from "react";
-import { Link } from "react-router-dom";
-import { useLayout } from "../../hook/useLayout";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+import DxfViewer from "../../components/DxfViewer/DxfViewer";
 import { useAuth } from "../../hook/useAuth";
+import {
+  createBudgetProposalApi,
+  fetchConversationMessages,
+  fetchConversations,
+  getFileDownloadUrlApi,
+  parseBudgetPayload,
+  parseFileMessagePayload,
+  respondBudgetProposalApi,
+  sendTextMessageApi,
+  submitRatingApi,
+  updateConversationStatusApi,
+  uploadChatFile3Step,
+  type ArquivoChatRow,
+  type AvaliacaoRow,
+  type CategoriaArquivo,
+  type ConversaRow,
+  type EnrichedConversa,
+  type MensagemRow,
+  type StatusProjeto,
+} from "./chat.service";
 import "./chat.css";
 
-export interface MessageFile {
-  name: string;
-  size: string;
-  type: "pdf" | "dxf";
-  dxfContent?: string;
-  isConverted?: boolean;
-}
-
-export interface BudgetProposal {
-  id: string;
-  serviceTitle: string;
-  amount: string;
-  description: string;
-  status: "pending" | "accepted" | "rejected";
-  createdAt: string;
-}
-
-export interface ChatMessage {
-  id: string;
-  sender: "client" | "admin" | "system";
-  senderName: string;
-  text?: string;
-  time: string;
-  type: "text" | "file" | "budget" | "system";
-  file?: MessageFile;
-  budget?: BudgetProposal;
-}
-export type ChatStatus = "open" | "closed";
-
-export type ServiceStatus = "not_started" | "in_progress" | "completed";
-
-export interface AdminClientChat {
+interface AdminClientChatSummary {
   id: string;
   ticketCode: string;
   title: string;
   lastMessageTime: string;
   unreadCount: number;
-  chatStatus: ChatStatus;
-  serviceStatus: ServiceStatus;
-  messages: ChatMessage[];
+  chatStatus: "open" | "closed";
+  statusProjeto: StatusProjeto;
 }
 
-export interface AdminClientGroup {
+interface AdminClientGroup {
   id: string;
   clientName: string;
   clientType: "pessoa" | "empresa";
   document: string;
   lastInteractionTime: string;
-  chats: AdminClientChat[];
-}
-
-/**
- * Gera um DXF ASCII demonstrativo com coordenadas fictícias fixas.
- * Não extrai dados do PDF nem substitui uma rotina real de conversão.
- */
-function generateCadDxfContent(docName: string): string {
-  const polygonPoints = [
-    { name: "P1", x: 324560.12, y: 7412350.45 },
-    { name: "P2", x: 324680.85, y: 7412410.2 },
-    { name: "P3", x: 324750.3, y: 7412310.8 },
-    { name: "P4", x: 324610.95, y: 7412240.15 },
-  ];
-
-  let dxf = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n`;
-
-  // Polilinha fechada da gleba
-  dxf += `0\nPOLYLINE\n8\nDIVISA_GLEBA\n66\n1\n70\n1\n`;
-  for (const pt of polygonPoints) {
-    dxf += `0\nVERTEX\n8\nDIVISA_GLEBA\n10\n${pt.x.toFixed(2)}\n20\n${pt.y.toFixed(2)}\n30\n0.0\n`;
-  }
-  dxf += `0\nSEQEND\n8\nDIVISA_GLEBA\n`;
-
-  // Vértices identificados e anotações UTM
-  for (const pt of polygonPoints) {
-    dxf += `0\nTEXT\n8\nVERTICES\n10\n${(pt.x + 1.5).toFixed(2)}\n20\n${(pt.y + 1.5).toFixed(2)}\n30\n0.0\n40\n2.5\n1\n${pt.name} (N:${pt.y.toFixed(2)}, E:${pt.x.toFixed(2)})\n`;
-  }
-
-  dxf += `0\nTEXT\n8\nINFO_PROJETO\n10\n${polygonPoints[0].x.toFixed(2)}\n20\n${(polygonPoints[0].y - 8).toFixed(2)}\n30\n0.0\n40\n3.0\n1\nDOC: ${docName} - CONVERTIDO LIFE TOPOGRAFIA\n`;
-  dxf += `0\nENDSEC\n0\nEOF\n`;
-
-  return dxf;
-}
-
-/**
- * Dispara o download de um arquivo DXF no navegador
- */
-function downloadDxfFile(fileName: string, content: string) {
-  const blob = new Blob([content], { type: "application/dxf;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName.endsWith(".dxf") ? fileName : `${fileName}.dxf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  chats: AdminClientChatSummary[];
 }
 
 const MAX_BUDGET_CENTS = 99_999_999_99;
+const POLL_INTERVAL_MS = 5000;
+
+const brlFormatter = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+});
 
 function formatCentsToBRL(cents: number): string {
-  const value = cents / 100;
-  const [intPart, decPart] = value.toFixed(2).split(".");
-  const paddedInt = intPart
-    .padStart(2, "0")
-    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `R$ ${paddedInt},${decPart}`;
+  return brlFormatter.format(cents / 100);
 }
 
 function extractCentsFromDigits(raw: string): number {
@@ -126,252 +75,167 @@ function extractCentsFromDigits(raw: string): number {
   return Math.min(Number(digits), MAX_BUDGET_CENTS);
 }
 
-function formatBudgetAmountDisplay(amount: string): string {
-  return amount.startsWith("R$") ? amount : `R$ ${amount}`;
+function formatMessageTime(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const isToday =
+    date.getDate() === now.getDate() &&
+    date.getMonth() === now.getMonth() &&
+    date.getFullYear() === now.getFullYear();
+
+  if (isToday) {
+    return date.toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-// Mensagens fictícias para demonstrar a visualização do cliente.
-const DEFAULT_CLIENT_MESSAGES: ChatMessage[] = [
-  {
-    id: "msg-init-1",
-    sender: "admin",
-    senderName: "Life Topografia (Atendimento Técnico)",
-    text: "Olá! Seja bem-vindo ao canal oficial de atendimento da Life Topografia. Aqui você pode tirar dúvidas com nossos agrimensores, enviar a certidão de matrícula do seu imóvel em PDF e receber propostas de orçamentos para sua obra.",
-    time: "09:00",
-    type: "text",
-  },
-  {
-    id: "msg-init-2",
-    sender: "client",
-    senderName: "Você",
-    text: "Bom dia! Preciso de um orçamento para levantamento planialtimétrico cadastral e demarcação de divisa.",
-    time: "09:05",
-    type: "text",
-  },
-  {
-    id: "msg-init-3",
-    sender: "client",
-    senderName: "Você",
-    time: "09:06",
-    type: "file",
-    file: {
-      name: "matricula_gleba_santana.pdf",
-      size: "1.8 MB",
-      type: "pdf",
-    },
-  },
-  {
-    id: "msg-init-4",
-    sender: "admin",
-    senderName: "Life Topografia (Atendimento Técnico)",
-    text: "Recebemos sua matrícula em PDF. Analisamos o memorial descritivo da área (1.250 m²) e geramos a proposta técnica abaixo:",
-    time: "09:12",
-    type: "budget",
-    budget: {
-      id: "orc-101",
-      serviceTitle: "Levantamento Planialtimétrico Cadastral + ART",
-      amount: formatCentsToBRL(245000),
-      description:
-        "Mapeamento topográfico com curvas de nível de 1m, georreferenciamento ao SIRGAS 2000, memorial descritivo e ART emitida.",
-      status: "pending",
-      createdAt: "09:12",
-    },
-  },
-];
+function formatShortDate(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const isToday =
+    date.getDate() === now.getDate() &&
+    date.getMonth() === now.getMonth() &&
+    date.getFullYear() === now.getFullYear();
 
-// Atendimentos fictícios agrupados por Cliente -> Chats para demonstrar a gaveta administrativa.
-const INITIAL_ADMIN_CLIENTS: AdminClientGroup[] = [
-  {
-    id: "client-1",
-    clientName: "Construtora São Paulo Engenharia",
-    clientType: "empresa",
-    document: "CNPJ 24.891.042/0001-80",
-    lastInteractionTime: "09:12",
-    chats: [
-      {
-        id: "chat-c1-02",
-        ticketCode: "#02",
-        title: "Loteamento Residencial",
-        lastMessageTime: "09:12",
-        unreadCount: 1,
-        chatStatus: "open",
-        serviceStatus: "in_progress",
-        messages: [
-          {
-            id: "adm-m1",
-            sender: "client",
-            senderName: "Construtora São Paulo",
-            text: "Olá! Precisamos da conversão de coordenadas da matrícula em PDF para DXF e do orçamento para locação de obra.",
-            time: "09:02",
-            type: "text",
-          },
-          {
-            id: "adm-m2",
-            sender: "client",
-            senderName: "Construtora São Paulo",
-            time: "09:03",
-            type: "file",
-            file: {
-              name: "matricula_loteamento_residencial.pdf",
-              size: "2.4 MB",
-              type: "pdf",
-            },
-          },
-          {
-            id: "adm-m3",
-            sender: "admin",
-            senderName: "Life Topografia (Admin)",
-            text: "Documento recebido! Estamos analisando as confrontações para gerar as coordenadas em DXF.",
-            time: "09:10",
-            type: "text",
-          },
-        ],
-      },
-      {
-        id: "chat-c1-01",
-        ticketCode: "#01",
-        title: "Georreferenciamento Sítio",
-        lastMessageTime: "12/11",
-        unreadCount: 0,
-        chatStatus: "closed",
-        serviceStatus: "completed",
-        messages: [
-          {
-            id: "adm-c1-01-m1",
-            sender: "client",
-            senderName: "Construtora São Paulo",
-            text: "Precisamos do georreferenciamento e memorial descritivo para certificação no SIGEF.",
-            time: "12/11 10:15",
-            type: "text",
-          },
-          {
-            id: "adm-c1-01-m2",
-            sender: "admin",
-            senderName: "Life Topografia (Admin)",
-            time: "12/11 16:40",
-            type: "file",
-            file: {
-              name: "georreferenciamento_sitio_final.dxf",
-              size: "510 KB",
-              type: "dxf",
-              dxfContent: generateCadDxfContent("sitio_sigef.pdf"),
-              isConverted: true,
-            },
-          },
-          {
-            id: "adm-c1-01-m3",
-            sender: "client",
-            senderName: "Construtora São Paulo",
-            text: "Recebido e validado com sucesso. Obrigado pelo atendimento!",
-            time: "12/11 17:05",
-            type: "text",
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: "client-2",
-    clientName: "Mariana Alencar Ferreira",
-    clientType: "pessoa",
-    document: "CPF ***.482.198-**",
-    lastInteractionTime: "Ontem",
-    chats: [
-      {
-        id: "chat-c2-01",
-        ticketCode: "#01",
-        title: "Desdobro de Terreno",
-        lastMessageTime: "Ontem",
-        unreadCount: 0,
-        chatStatus: "open",
-        serviceStatus: "in_progress",
-        messages: [
-          {
-            id: "adm-m4",
-            sender: "client",
-            senderName: "Mariana Alencar",
-            text: "Boa tarde! Gostaria de um orçamento para regularização e desdobro de terreno.",
-            time: "Ontem 15:20",
-            type: "text",
-          },
-          {
-            id: "adm-m5",
-            sender: "client",
-            senderName: "Mariana Alencar",
-            time: "Ontem 15:22",
-            type: "file",
-            file: {
-              name: "escritura_terreno_interior.pdf",
-              size: "1.2 MB",
-              type: "pdf",
-            },
-          },
-          {
-            id: "adm-m6",
-            sender: "admin",
-            senderName: "Life Topografia (Admin)",
-            time: "Ontem 15:45",
-            type: "budget",
-            budget: {
-              id: "orc-102",
-              serviceTitle: "Desdobro de Lote Urbano e Memorial Descritivo",
-              amount: "1.980,00",
-              description:
-                "Levantamento de confrontações, planta de situação e memorial descritivo para cartório.",
-              status: "accepted",
-              createdAt: "Ontem 15:45",
-            },
-          },
-        ],
-      },
-    ],
-  },
-];
+  return isToday
+    ? date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
+function formatProjectStatusLabel(status?: StatusProjeto): string {
+  switch (status) {
+    case "ORCAMENTO":
+      return "Em Orçamento";
+    case "AGUARDANDO_CLIENTE":
+      return "Aguardando Cliente";
+    case "APROVADO":
+      return "Orçamento Aprovado";
+    case "EM_ANDAMENTO":
+      return "Em Andamento";
+    case "CONCLUIDO":
+      return "Concluído";
+    case "CANCELADO":
+      return "Cancelado";
+    default:
+      return "Atendimento";
+  }
+}
+
+function formatFileCategoryLabel(
+  categoria: CategoriaArquivo,
+  isDxf: boolean,
+): string {
+  if (isDxf) return "Arquivo CAD (DXF)";
+  switch (categoria) {
+    case "MAPA":
+      return "Matrícula / Mapa (PDF)";
+    case "COORDENADAS":
+      return "Memorial / Coordenadas";
+    case "PROJETO":
+      return "Projeto Técnico";
+    case "COMPROVANTE":
+      return "Comprovante";
+    default:
+      return "Documento Anexo";
+  }
+}
+
+function isStatusClosed(status?: StatusProjeto): boolean {
+  return status === "CONCLUIDO" || status === "CANCELADO";
+}
+
+function mergeUniqueMessages(
+  current: MensagemRow[],
+  incoming: MensagemRow[],
+): MensagemRow[] {
+  const map = new Map<string, MensagemRow>();
+  for (const m of current) map.set(m.id, m);
+  for (const m of incoming) map.set(m.id, m);
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+  );
+}
 
 export default function Chat() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
-  const { setTopbarRightContent } = useLayout();
 
-  // Papel do usuário: admin ou cliente (pessoa/empresa)
-  const [activeRole, setActiveRole] = useState<"client" | "admin">(() =>
-    user?.role === "ADMIN" ? "admin" : "client",
+  const initialRequestedConversaId =
+    (location.state as { conversaId?: string } | null)?.conversaId ||
+    searchParams.get("conversaId") ||
+    null;
+  const preferredConversaIdRef = useRef<string | null>(
+    initialRequestedConversaId,
   );
+  const dxfContentCacheRef = useRef<Map<string, string>>(new Map());
 
-  // Estado do chat para Clientes
-  const [clientMessages, setClientMessages] = useState<ChatMessage[]>(
-    DEFAULT_CLIENT_MESSAGES,
-  );
-  // Controle da avaliação do serviço
-  const [showRatingModal, setShowRatingModal] = useState(false);
-  const [rating, setRating] = useState(0);
-  const [ratingComment, setRatingComment] = useState("");
-  const [ratingSubmitted, setRatingSubmitted] = useState(false);
-  const [submittedRating, setSubmittedRating] = useState<{
-    score: number;
-    comment: string;
-  } | null>(null);
-  // Estado do chat para Administradores (Gaveta Cliente -> Chats)
-  const [adminClients, setAdminClients] = useState<AdminClientGroup[]>(
-    INITIAL_ADMIN_CLIENTS,
-  );
-  const [activeChatId, setActiveChatId] = useState<string>("chat-c1-02");
+  const fallbackIsStaff =
+    user?.role === "ADMIN" || user?.role === "AUXILIAR";
+
+  const [isStaff, setIsStaff] = useState<boolean>(fallbackIsStaff);
+  const [conversas, setConversas] = useState<EnrichedConversa[]>([]);
+  const [activeConversaId, setActiveConversaId] = useState<string | null>(null);
+  const [activeConversaDetail, setActiveConversaDetail] =
+    useState<ConversaRow | null>(null);
+  const [messages, setMessages] = useState<MensagemRow[]>([]);
+  const [arquivos, setArquivos] = useState<ArquivoChatRow[]>([]);
+  const [avaliacao, setAvaliacao] = useState<AvaliacaoRow | null>(null);
   const [expandedClientIds, setExpandedClientIds] = useState<
     Record<string, boolean>
-  >({ "client-1": true });
+  >({});
 
-  // Inputs e controles de mensagens
+  // Estados de carregamento, bloqueio e erro
+  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [submittingBudget, setSubmittingBudget] = useState(false);
+  const [respondingProposalId, setRespondingProposalId] = useState<
+    string | null
+  >(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(
+    null,
+  );
+  const [dxfPreviewModal, setDxfPreviewModal] = useState<{
+    fileName: string;
+    objectKey: string;
+    content: string | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  // Inputs e modais
   const [inputText, setInputText] = useState("");
   const [showQuickActions, setShowQuickActions] = useState(false);
-  const [convertingPdfId, setConvertingPdfId] = useState<string | null>(null);
 
-  // Modal de orçamento (exclusivo para Administrador)
   const [showBudgetModal, setShowBudgetModal] = useState(false);
   const [budgetTitle, setBudgetTitle] = useState("");
   const [budgetCents, setBudgetCents] = useState<number>(0);
   const [budgetAmountError, setBudgetAmountError] = useState("");
   const [budgetDescription, setBudgetDescription] = useState("");
 
-  // Busca e filtro na lista de clientes (visão admin)
+  const [showRatingModal, setShowRatingModal] = useState(false);
+  const [rating, setRating] = useState(0);
+  const [ratingComment, setRatingComment] = useState("");
+
+  // Busca e filtro na lista de clientes (visão staff)
   const [searchTerm, setSearchTerm] = useState("");
   const [sidebarFilter, setSidebarFilter] = useState<"all" | "unread">("all");
 
@@ -379,6 +243,12 @@ export default function Chat() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pollInFlightRef = useRef(false);
+  const lastLoadedMsgCountRef = useRef<{
+    conversaId: string | null;
+    lastId: string | null;
+    count: number;
+  }>({ conversaId: null, lastId: null, count: 0 });
 
   // Controle de scroll e navegação responsiva mobile
   const [isInputScrollable, setIsInputScrollable] = useState(false);
@@ -386,15 +256,16 @@ export default function Chat() {
   const isScrolledUpRef = useRef(false);
   const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(0);
   const [mobileView, setMobileView] = useState<"list" | "chat">(() =>
-    user?.role === "ADMIN" ? "list" : "chat",
+    fallbackIsStaff ? "list" : "chat",
   );
 
   const closeBudgetModal = () => {
+    if (submittingBudget) return;
     setShowBudgetModal(false);
     setBudgetAmountError("");
   };
 
-  const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     if (messagesContainerRef.current) {
       messagesContainerRef.current.scrollTo({
         top: messagesContainerRef.current.scrollHeight,
@@ -404,7 +275,7 @@ export default function Chat() {
       isScrolledUpRef.current = false;
       setUnreadWhileScrolled(0);
     }
-  };
+  }, []);
 
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
@@ -419,42 +290,218 @@ export default function Chat() {
     }
   };
 
-  // Sincroniza papel inicial com o usuário autenticado no AuthContext
-  useEffect(() => {
-    const nextIsAdmin = user?.role === "ADMIN";
-    setActiveRole(nextIsAdmin ? "admin" : "client");
-    setMobileView(nextIsAdmin ? "list" : "chat");
-  }, [user?.role]);
+  const loadConversations = useCallback(
+    async (options: { silent?: boolean; signal?: AbortSignal } = {}) => {
+      if (!options.silent) {
+        setLoadingConversations(true);
+      }
 
-  // Configura o seletor de perfil demonstrativo na Topbar compartilhada
-  useEffect(() => {
-    setTopbarRightContent(
-      <div className="chat-role-indicator">
-        <span className="role-indicator-label">Perfil Ativo:</span>
-        <button
-          type="button"
-          className={`role-toggle-btn ${activeRole === "admin" ? "is-admin" : "is-client"}`}
-          onClick={() => {
-            const nextRole = activeRole === "admin" ? "client" : "admin";
-            setActiveRole(nextRole);
-            setMobileView(nextRole === "admin" ? "list" : "chat");
-          }}
-          title="Alternar visão entre Cliente e Administrador para testes de hierarquia"
-        >
-          {activeRole === "admin"
-            ? "🛡️ Administrador"
-            : "👤 Cliente (Empresa/Pessoa)"}
-        </button>
-      </div>,
-    );
+      try {
+        const result = await fetchConversations(options.signal);
+        if (options.signal?.aborted) return;
 
-    return () => {
-      setTopbarRightContent(null);
+        setIsStaff(result.isStaff);
+        setConversas(result.conversas);
+
+        const preferredId = preferredConversaIdRef.current;
+        const preferredConv = preferredId
+          ? (result.conversas.find((c) => c.id === preferredId) ?? null)
+          : null;
+
+        setActiveConversaId((current) => {
+          if (preferredConv) {
+            return preferredConv.id;
+          }
+          if (current && result.conversas.some((c) => c.id === current)) {
+            return current;
+          }
+          if (!result.isStaff) {
+            const openConv = result.conversas.find(
+              (c) => !isStatusClosed(c.status_projeto),
+            );
+            return openConv?.id ?? result.conversas[0]?.id ?? null;
+          }
+          return result.conversas[0]?.id ?? null;
+        });
+
+        if (result.isStaff && result.conversas.length > 0) {
+          const targetConv = preferredConv ?? result.conversas[0];
+          const targetClientId =
+            targetConv.cliente?.id ?? targetConv.remetente_id;
+          setExpandedClientIds((prev) =>
+            preferredConv
+              ? { ...prev, [targetClientId]: true }
+              : Object.keys(prev).length === 0
+                ? { [targetClientId]: true }
+                : prev,
+          );
+        }
+
+        if (!options.silent) {
+          setMobileView(
+            preferredConv ? "chat" : result.isStaff ? "list" : "chat",
+          );
+        }
+
+        if (preferredConv) {
+          preferredConversaIdRef.current = null;
+          navigate(location.pathname, { replace: true, state: null });
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!options.silent) {
+          setApiError(
+            err instanceof Error
+              ? err.message
+              : "Não foi possível carregar os atendimentos.",
+          );
+        }
+      } finally {
+        if (!options.silent && !options.signal?.aborted) {
+          setLoadingConversations(false);
+        }
+      }
+    },
+    [location.pathname, navigate],
+  );
+
+  const loadMessages = useCallback(
+    async (
+      conversaId: string,
+      options: { silent?: boolean; signal?: AbortSignal } = {},
+    ) => {
+      if (!options.silent) {
+        setLoadingMessages(true);
+      }
+
+      try {
+        const detail = await fetchConversationMessages(
+          conversaId,
+          options.signal,
+        );
+        if (options.signal?.aborted) return;
+
+        setActiveConversaDetail(detail.conversa);
+        setMessages(detail.mensagens);
+        setArquivos(detail.arquivos);
+        setAvaliacao(detail.avaliacao);
+
+        setConversas((prev) =>
+          prev.map((c) =>
+            c.id === conversaId
+              ? {
+                  ...c,
+                  status_projeto: detail.conversa.status_projeto,
+                  unreadCount: 0,
+                }
+              : c,
+          ),
+        );
+
+        const lastMsg = detail.mensagens[detail.mensagens.length - 1] ?? null;
+        const prevTracker = lastLoadedMsgCountRef.current;
+        const isSameConv = prevTracker.conversaId === conversaId;
+        const addedCount =
+          isSameConv && detail.mensagens.length > prevTracker.count
+            ? detail.mensagens.length - prevTracker.count
+            : 0;
+
+        lastLoadedMsgCountRef.current = {
+          conversaId,
+          lastId: lastMsg?.id ?? null,
+          count: detail.mensagens.length,
+        };
+
+        if (!isSameConv || !options.silent) {
+          setTimeout(() => scrollToBottom("auto"), 0);
+        } else if (addedCount > 0) {
+          if (!isScrolledUpRef.current) {
+            setTimeout(() => scrollToBottom("smooth"), 20);
+          } else {
+            setUnreadWhileScrolled((prev) => prev + addedCount);
+          }
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!options.silent) {
+          setApiError(
+            err instanceof Error
+              ? err.message
+              : "Não foi possível carregar as mensagens da conversa.",
+          );
+        }
+      } finally {
+        if (!options.silent && !options.signal?.aborted) {
+          setLoadingMessages(false);
+        }
+      }
+    },
+    [scrollToBottom],
+  );
+
+  // Carrega conversas iniciais ao autenticar
+  useEffect(() => {
+    if (!user?.id) return;
+    const controller = new AbortController();
+    void loadConversations({ signal: controller.signal });
+    return () => controller.abort();
+  }, [user?.id, loadConversations]);
+
+  // Carrega mensagens ao selecionar uma conversa
+  useEffect(() => {
+    if (!activeConversaId) {
+      setActiveConversaDetail(null);
+      setMessages([]);
+      setArquivos([]);
+      setAvaliacao(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    void loadMessages(activeConversaId, { signal: controller.signal });
+    return () => controller.abort();
+  }, [activeConversaId, loadMessages]);
+
+  // Polling leve (5s) apenas enquanto a aba estiver visível
+  useEffect(() => {
+    if (!user?.id || !activeConversaId) return;
+
+    const runPoll = async () => {
+      if (
+        document.visibilityState !== "visible" ||
+        pollInFlightRef.current
+      ) {
+        return;
+      }
+      pollInFlightRef.current = true;
+      try {
+        await Promise.all([
+          loadMessages(activeConversaId, { silent: true }),
+          loadConversations({ silent: true }),
+        ]);
+      } finally {
+        pollInFlightRef.current = false;
+      }
     };
-  }, [activeRole, setTopbarRightContent]);
 
-  // Limpa controles temporários ao trocar de perfil ou atendimento para evitar
-  // que uma mensagem, orçamento ou avaliação seja enviada ao cliente errado.
+    const intervalId = window.setInterval(() => {
+      void runPoll();
+    }, POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void runPoll();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [user?.id, activeConversaId, loadMessages, loadConversations]);
+
+  // Limpa controles temporários ao trocar de atendimento
   useEffect(() => {
     setShowQuickActions(false);
     setShowBudgetModal(false);
@@ -465,38 +512,23 @@ export default function Chat() {
     setBudgetDescription("");
     setRating(0);
     setRatingComment("");
-    setRatingSubmitted(false);
-    setSubmittedRating(null);
     setShowRatingModal(false);
-  }, [activeRole, activeChatId]);
-
-  // Rolagem inteligente para o fim das mensagens
-  useEffect(() => {
-    if (!isScrolledUpRef.current) {
-      scrollToBottom("smooth");
-    } else {
-      setUnreadWhileScrolled((prev) => prev + 1);
-    }
-  }, [clientMessages, adminClients]);
-
-  // Ao trocar conversa ou papel, sempre posiciona no fim
-  useEffect(() => {
-    scrollToBottom("auto");
-    setUnreadWhileScrolled(0);
-  }, [activeChatId, activeRole]);
+    setApiError(null);
+  }, [activeConversaId]);
 
   // Fecha modais e menus de ação com tecla Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowQuickActions(false);
-        setShowBudgetModal(false);
-        setShowRatingModal(false);
+        if (!submittingBudget) setShowBudgetModal(false);
+        if (!submittingRating) setShowRatingModal(false);
+        setDxfPreviewModal(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [submittingBudget, submittingRating]);
 
   // Habilita rolagem interna no textarea apenas quando o texto ultrapassa max-height
   useEffect(() => {
@@ -507,72 +539,112 @@ export default function Chat() {
     }
     const maxHeight = parseFloat(window.getComputedStyle(el).maxHeight) || 120;
     setIsInputScrollable(el.scrollHeight > maxHeight + 1);
-  }, [inputText, activeRole, activeChatId]);
+  }, [inputText, activeConversaId]);
 
-  const isAdmin = activeRole === "admin";
-  const inputPlaceholder = isAdmin
-    ? "Responder cliente como Administrador..."
-    : "Digite sua mensagem para a Life Topografia...";
+  // Agrupa conversas por cliente para a gaveta administrativa
+  const adminClients = useMemo<AdminClientGroup[]>(() => {
+    if (!isStaff) return [];
 
-  // Localiza cliente e chat selecionados na estrutura Cliente -> chats[]
-  let activeClient: AdminClientGroup | undefined;
-  let activeAdminChat: AdminClientChat | undefined;
-  for (const client of adminClients) {
-    const foundChat = client.chats.find((chat) => chat.id === activeChatId);
-    if (foundChat) {
-      activeClient = client;
-      activeAdminChat = foundChat;
-      break;
+    const byClient = new Map<
+      string,
+      {
+        clientName: string;
+        clientType: "pessoa" | "empresa";
+        document: string;
+        chats: EnrichedConversa[];
+      }
+    >();
+
+    for (const conv of conversas) {
+      const clientId = conv.cliente?.id ?? conv.remetente_id;
+      const tipo = conv.cliente?.tipo_perfil?.toUpperCase() ?? "";
+      const clientType: "pessoa" | "empresa" =
+        tipo === "EMPRESA" || tipo === "PESSOA_JURIDICA" ? "empresa" : "pessoa";
+      const docText = conv.cliente?.documento
+        ? `${clientType === "empresa" ? "CNPJ" : "Doc."} ${conv.cliente.documento}`
+        : "Documento não informado";
+
+      const group = byClient.get(clientId);
+      if (group) {
+        group.chats.push(conv);
+      } else {
+        byClient.set(clientId, {
+          clientName: conv.cliente?.nome ?? "Cliente",
+          clientType,
+          document: docText,
+          chats: [conv],
+        });
+      }
     }
-  }
-  const activeSelection =
-    activeClient && activeAdminChat
-      ? { client: activeClient, chat: activeAdminChat }
-      : null;
 
-  const clientChatStatus = activeSelection?.chat.chatStatus ?? "open";
-  const clientServiceStatus =
-    activeSelection?.chat.serviceStatus ?? "not_started";
+    return Array.from(byClient.entries()).map(([clientId, group]) => {
+      const totalChats = group.chats.length;
+      const chats: AdminClientChatSummary[] = group.chats.map((conv, idx) => ({
+        id: conv.id,
+        ticketCode: `#${String(totalChats - idx).padStart(2, "0")}`,
+        title: formatProjectStatusLabel(conv.status_projeto),
+        lastMessageTime: formatShortDate(conv.created_at),
+        unreadCount: conv.unreadCount,
+        chatStatus: isStatusClosed(conv.status_projeto) ? "closed" : "open",
+        statusProjeto: conv.status_projeto,
+      }));
+
+      return {
+        id: clientId,
+        clientName: group.clientName,
+        clientType: group.clientType,
+        document: group.document,
+        lastInteractionTime: chats[0]?.lastMessageTime ?? "",
+        chats,
+      };
+    });
+  }, [isStaff, conversas]);
+
+  const activeConversa = useMemo(
+    () => conversas.find((c) => c.id === activeConversaId) ?? null,
+    [conversas, activeConversaId],
+  );
+
+  const activeSelection = useMemo(() => {
+    if (!isStaff || !activeConversaId) return null;
+    for (const client of adminClients) {
+      const found = client.chats.find((chat) => chat.id === activeConversaId);
+      if (found) {
+        return { client, chat: found };
+      }
+    }
+    return null;
+  }, [isStaff, adminClients, activeConversaId]);
+
+  const activeStatusProjeto: StatusProjeto | undefined =
+    activeConversaDetail?.status_projeto ?? activeConversa?.status_projeto;
+  const isAccountInactive = user?.status === "INATIVO";
   const activeChatIsClosed =
-    (isAdmin ? activeSelection?.chat.chatStatus : clientChatStatus) ===
-    "closed";
+    !activeConversaId || isStatusClosed(activeStatusProjeto);
 
-  const activeMessages = isAdmin
-    ? activeSelection?.chat.messages || []
-    : clientMessages;
+  const canExtractPdf =
+    isStaff &&
+    (user?.role === "ADMIN" ||
+      Boolean(user?.helperPermissions?.revisar_matricula_ocr));
 
-  const currentChatTitle = isAdmin
+  const activeClientOwnerId =
+    activeConversaDetail?.remetente_id ?? activeConversa?.remetente_id ?? "";
+
+  const currentChatTitle = isStaff
     ? activeSelection
       ? `${activeSelection.client.clientName} (${activeSelection.client.clientType === "empresa" ? "Empresa" : "Pessoa Física"})`
       : "Atendimento ao Cliente"
     : "Life Topografia • Atendimento & Engenharia";
 
-  const currentChatSubtitle = isAdmin
+  const currentChatSubtitle = isStaff
     ? activeSelection
-      ? `Chamado ${activeSelection.chat.ticketCode} — ${activeSelection.chat.title} • ${activeSelection.client.document}`
+      ? `Chamado ${activeSelection.chat.ticketCode} — ${formatProjectStatusLabel(activeStatusProjeto)} • ${activeSelection.client.document}`
       : "Selecione um chamado na fila"
-    : "Canal Oficial com agrimensores e topógrafos responsáveis (CREA/SP)";
+    : `${formatProjectStatusLabel(activeStatusProjeto)} • Canal Oficial com agrimensores (CREA/SP)`;
 
-  const updateAdminChat = (
-    chatId: string,
-    updater: (chat: AdminClientChat) => AdminClientChat,
-    nextLastInteractionTime?: string,
-  ) => {
-    setAdminClients((previous) =>
-      previous.map((client) => {
-        const hasTargetChat = client.chats.some((chat) => chat.id === chatId);
-        if (!hasTargetChat) return client;
-        return {
-          ...client,
-          lastInteractionTime:
-            nextLastInteractionTime ?? client.lastInteractionTime,
-          chats: client.chats.map((chat) =>
-            chat.id === chatId ? updater(chat) : chat,
-          ),
-        };
-      }),
-    );
-  };
+  const inputPlaceholder = isStaff
+    ? "Responder cliente como Equipe Técnica..."
+    : "Digite sua mensagem para a Life Topografia...";
 
   const handleToggleClientDrawer = (clientId: string) => {
     setExpandedClientIds((previous) => ({
@@ -582,192 +654,237 @@ export default function Chat() {
   };
 
   const handleSelectAdminChat = (clientId: string, chatId: string) => {
-    setActiveChatId(chatId);
+    setActiveConversaId(chatId);
     setExpandedClientIds((previous) => ({
       ...previous,
       [clientId]: true,
     }));
-    updateAdminChat(chatId, (chat) =>
-      chat.unreadCount === 0 ? chat : { ...chat, unreadCount: 0 },
+    setConversas((prev) =>
+      prev.map((c) => (c.id === chatId ? { ...c, unreadCount: 0 } : c)),
     );
     setMobileView("chat");
   };
 
-  /**
-   * Envia mensagem de texto
-   */
-  const handleSendMessage = (e?: FormEvent) => {
+  const handleSendMessage = async (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (activeChatIsClosed) return;
+    if (
+      isAccountInactive ||
+      !activeConversaId ||
+      activeChatIsClosed ||
+      sendingMessage
+    ) {
+      return;
+    }
     const text = inputText.trim();
     if (!text) return;
 
-    const now = new Date();
-    const formattedTime = now.toLocaleTimeString("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const newMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
-      sender: isAdmin ? "admin" : "client",
-      senderName: isAdmin
-        ? user?.name || "Life Topografia (Admin)"
-        : user?.name || "Você",
-      text,
-      time: formattedTime,
-      type: "text",
-    };
-
-    if (isAdmin) {
-      if (!activeChatId) return;
-      updateAdminChat(
-        activeChatId,
-        (chat) => ({
-          ...chat,
-          lastMessageTime: formattedTime,
-          messages: [...chat.messages, newMessage],
-        }),
-        formattedTime,
-      );
-    } else {
-      setClientMessages((prev) => [...prev, newMessage]);
-    }
-
-    setInputText("");
+    setSendingMessage(true);
+    setApiError(null);
     setShowQuickActions(false);
-    setTimeout(() => scrollToBottom("smooth"), 30);
-  };
 
-  /**
-   * Registra localmente os metadados do PDF selecionado.
-   * O arquivo não é enviado nem armazenado sem integração de backend.
-   */
-  const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    if (activeChatIsClosed) {
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const isPdf = file.name.toLowerCase().endsWith(".pdf");
-    if (!isPdf) {
-      alert(
-        "Por favor, envie documentos e matrículas do imóvel no formato PDF.",
-      );
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-
-    const sizeInMb = (file.size / (1024 * 1024)).toFixed(1);
-    const now = new Date();
-    const formattedTime = now.toLocaleTimeString("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const newMessage: ChatMessage = {
-      id: `file-${Date.now()}`,
-      sender: isAdmin ? "admin" : "client",
-      senderName: isAdmin
-        ? user?.name || "Life Topografia (Admin)"
-        : user?.name || "Você",
-      time: formattedTime,
-      type: "file",
-      file: {
-        name: file.name,
-        size: `${sizeInMb} MB`,
-        type: "pdf",
-      },
-    };
-
-    if (isAdmin) {
-      if (!activeChatId) return;
-      updateAdminChat(
-        activeChatId,
-        (chat) => ({
-          ...chat,
-          lastMessageTime: formattedTime,
-          messages: [...chat.messages, newMessage],
-        }),
-        formattedTime,
-      );
-    } else {
-      setClientMessages((prev) => [...prev, newMessage]);
-    }
-
-    setShowQuickActions(false);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-    setTimeout(() => scrollToBottom("smooth"), 30);
-  };
-
-  /**
-   * DEMONSTRAÇÃO DE GERAÇÃO DE DXF (EXCLUSIVO PARA ADMIN)
-   * Usa coordenadas fictícias fixas; não lê nem extrai dados do PDF enviado.
-   * A conversão real depende de integração de processamento no backend.
-   */
-  const handleConvertPdfToDxf = (msgId: string, pdfName: string) => {
-    if (!isAdmin) {
-      alert("Apenas administradores podem converter coordenadas para DXF.");
-      return;
-    }
-
-    const targetChatId = activeChatId;
-    setConvertingPdfId(msgId);
-
-    // Simulação visual: as coordenadas abaixo são dados de exemplo, não extraídos do PDF.
-    setTimeout(() => {
-      const dxfContent = generateCadDxfContent(pdfName);
-      const dxfFileName = pdfName.replace(/\.pdf$/i, "_coordenadas.dxf");
-      const now = new Date();
-      const formattedTime = now.toLocaleTimeString("pt-BR", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-
-      const convertedMessage: ChatMessage = {
-        id: `dxf-${Date.now()}`,
-        sender: "admin",
-        senderName: "Life Topografia (Admin)",
-        time: formattedTime,
-        type: "file",
-        file: {
-          name: dxfFileName,
-          size: "420 KB",
-          type: "dxf",
-          dxfContent,
-          isConverted: true,
-        },
-      };
-
-      const systemNotice: ChatMessage = {
-        id: `sys-${Date.now()}`,
-        sender: "system",
-        senderName: "Sistema Life Topografia",
-        time: formattedTime,
-        type: "system",
-        text: `Demonstração concluída para "${pdfName}". Foi gerado um DXF de exemplo com coordenadas fictícias; nenhum dado foi extraído do PDF original.`,
-      };
-
-      if (targetChatId) {
-        updateAdminChat(
-          targetChatId,
-          (chat) => ({
-            ...chat,
-            lastMessageTime: formattedTime,
-            messages: [...chat.messages, systemNotice, convertedMessage],
-          }),
-          formattedTime,
-        );
+    try {
+      const created = await sendTextMessageApi(activeConversaId, text);
+      if (created) {
+        setMessages((prev) => mergeUniqueMessages(prev, [created]));
       } else {
-        setClientMessages((prev) => [...prev, systemNotice, convertedMessage]);
+        await loadMessages(activeConversaId, { silent: true });
+      }
+      setInputText("");
+      setTimeout(() => scrollToBottom("smooth"), 30);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : "Erro ao enviar mensagem.",
+      );
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (
+      isAccountInactive ||
+      !file ||
+      !activeConversaId ||
+      activeChatIsClosed ||
+      uploadingFile
+    ) {
+      return;
+    }
+
+    setUploadingFile(true);
+    setApiError(null);
+    setShowQuickActions(false);
+
+    try {
+      const result = await uploadChatFile3Step(activeConversaId, file);
+      if (result.arquivo) {
+        setArquivos((prev) =>
+          prev.some((a) => a.id === result.arquivo!.id)
+            ? prev
+            : [...prev, result.arquivo!],
+        );
+      }
+      if (result.mensagem) {
+        setMessages((prev) => mergeUniqueMessages(prev, [result.mensagem!]));
+      }
+      await loadMessages(activeConversaId, { silent: true });
+      setTimeout(() => scrollToBottom("smooth"), 30);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : "Erro ao enviar arquivo.",
+      );
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
+  const handleDownloadFile = async (objectKey: string) => {
+    if (!activeConversaId || downloadingFileId) return;
+
+    let targetFile = arquivos.find((a) => a.url_arquivo === objectKey);
+    if (!targetFile) {
+      try {
+        const refreshed = await fetchConversationMessages(activeConversaId);
+        setArquivos(refreshed.arquivos);
+        targetFile = refreshed.arquivos.find(
+          (a) => a.url_arquivo === objectKey,
+        );
+      } catch (err) {
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível localizar o anexo.",
+        );
+        return;
+      }
+    }
+
+    if (!targetFile) {
+      setApiError("Registro do arquivo não encontrado para download.");
+      return;
+    }
+
+    setDownloadingFileId(targetFile.id);
+    setApiError(null);
+    try {
+      const { downloadUrl } = await getFileDownloadUrlApi(targetFile.id);
+      window.open(downloadUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : "Erro ao baixar arquivo.",
+      );
+    } finally {
+      setDownloadingFileId(null);
+    }
+  };
+
+  const handleOpenPdfInReader = async (
+    objectKey: string,
+    fileName: string,
+  ) => {
+    if (!activeConversaId || !canExtractPdf) return;
+
+    let targetFile = arquivos.find((a) => a.url_arquivo === objectKey);
+    if (!targetFile) {
+      try {
+        const refreshed = await fetchConversationMessages(activeConversaId);
+        setArquivos(refreshed.arquivos);
+        targetFile = refreshed.arquivos.find(
+          (a) => a.url_arquivo === objectKey,
+        );
+      } catch (err) {
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível localizar o anexo.",
+        );
+        return;
+      }
+    }
+
+    if (!targetFile) {
+      setApiError("Registro do arquivo não encontrado para abrir no leitor.");
+      return;
+    }
+
+    navigate(
+      `/gerar-dxf?chatArquivoId=${encodeURIComponent(targetFile.id)}&conversaId=${encodeURIComponent(activeConversaId)}`,
+      {
+        state: {
+          fromChatArquivoId: targetFile.id,
+          conversaId: activeConversaId,
+          fileName: fileName || targetFile.nome_arquivo,
+        },
+      },
+    );
+  };
+
+  const handlePreviewDxfFile = async (objectKey: string, fileName: string) => {
+    if (!activeConversaId) return;
+
+    const cached = dxfContentCacheRef.current.get(objectKey);
+    if (cached) {
+      setDxfPreviewModal({
+        fileName,
+        objectKey,
+        content: cached,
+        loading: false,
+        error: null,
+      });
+      return;
+    }
+
+    setDxfPreviewModal({
+      fileName,
+      objectKey,
+      content: null,
+      loading: true,
+      error: null,
+    });
+
+    try {
+      let targetFile = arquivos.find((a) => a.url_arquivo === objectKey);
+      if (!targetFile) {
+        const refreshed = await fetchConversationMessages(activeConversaId);
+        setArquivos(refreshed.arquivos);
+        targetFile = refreshed.arquivos.find(
+          (a) => a.url_arquivo === objectKey,
+        );
       }
 
-      setConvertingPdfId(null);
-      setTimeout(() => scrollToBottom("smooth"), 40);
-    }, 1200);
+      if (!targetFile) {
+        throw new Error("Registro do arquivo DXF não encontrado.");
+      }
+
+      const { downloadUrl } = await getFileDownloadUrlApi(targetFile.id);
+      const dxfRes = await fetch(downloadUrl);
+      if (!dxfRes.ok) {
+        throw new Error("Não foi possível carregar o conteúdo do arquivo DXF.");
+      }
+
+      const text = await dxfRes.text();
+      dxfContentCacheRef.current.set(objectKey, text);
+      setDxfPreviewModal({
+        fileName,
+        objectKey,
+        content: text,
+        loading: false,
+        error: null,
+      });
+    } catch (err) {
+      setDxfPreviewModal({
+        fileName,
+        objectKey,
+        content: null,
+        loading: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Erro ao carregar pré-visualização do DXF.",
+      });
+    }
   };
 
   const handleBudgetAmountChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -790,13 +907,15 @@ export default function Chat() {
     }
   };
 
-  /**
-   * GERAÇÃO DE PROPOSTA DE ORÇAMENTO (EXCLUSIVO PARA ADMIN)
-   */
-  const handleSendBudgetProposal = (e: FormEvent) => {
+  const handleSendBudgetProposal = async (e: FormEvent) => {
     e.preventDefault();
-    if (!isAdmin) {
-      alert("Clientes não possuem permissão para emitir orçamentos.");
+    if (!isStaff || !activeConversaId || activeChatIsClosed || submittingBudget) {
+      return;
+    }
+
+    const trimmedTitle = budgetTitle.trim();
+    if (trimmedTitle.length < 3) {
+      setApiError("O título do serviço deve ter pelo menos 3 caracteres.");
       return;
     }
 
@@ -805,172 +924,203 @@ export default function Chat() {
       return;
     }
 
-    if (
-      !budgetTitle.trim() ||
-      !activeChatId ||
-      activeSelection?.chat.chatStatus === "closed"
-    )
-      return;
+    setSubmittingBudget(true);
+    setApiError(null);
 
-    const now = new Date();
-    const formattedTime = now.toLocaleTimeString("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const newBudgetMessage: ChatMessage = {
-      id: `budget-${Date.now()}`,
-      sender: "admin",
-      senderName: "Life Topografia (Admin)",
-      time: formattedTime,
-      type: "budget",
-      budget: {
-        id: `orc-${Date.now()}`,
-        serviceTitle: budgetTitle.trim(),
-        amount: formatCentsToBRL(budgetCents),
-        description:
-          budgetDescription.trim() ||
-          "Proposta técnica detalhada com ART, planta topográfica e memorial descritivo.",
-        status: "pending",
-        createdAt: formattedTime,
-      },
-    };
-
-    updateAdminChat(
-      activeChatId,
-      (chat) => ({
-        ...chat,
-        lastMessageTime: formattedTime,
-        messages: [...chat.messages, newBudgetMessage],
-      }),
-      formattedTime,
-    );
-
-    setBudgetTitle("");
-    setBudgetCents(0);
-    setBudgetAmountError("");
-    setBudgetDescription("");
-    setShowBudgetModal(false);
-    setTimeout(() => scrollToBottom("smooth"), 40);
-  };
-
-  /**
-   * RESPOSTA DO CLIENTE AO ORÇAMENTO (Aceitar ou Recusar)
-   */
-  const handleClientBudgetDecision = (
-    budgetId: string,
-    decision: "accepted" | "rejected",
-  ) => {
-    // A decisão pertence ao cliente e só pode ocorrer enquanto a conversa
-    // estiver aberta e a proposta ainda aguardar resposta.
-    if (isAdmin || clientChatStatus === "closed") return;
-    const targetBudget = clientMessages.find(
-      (message) => message.type === "budget" && message.budget?.id === budgetId,
-    );
-    if (!targetBudget?.budget || targetBudget.budget.status !== "pending")
-      return;
-
-    const now = new Date();
-    const formattedTime = now.toLocaleTimeString("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    const updateBudgetInList = (list: ChatMessage[]): ChatMessage[] => {
-      const updated = list.map((msg) => {
-        if (msg.type === "budget" && msg.budget && msg.budget.id === budgetId) {
-          return {
-            ...msg,
-            budget: {
-              ...msg.budget,
-              status: decision,
-            },
-          };
-        }
-        return msg;
+    try {
+      const created = await createBudgetProposalApi(activeConversaId, {
+        serviceTitle: trimmedTitle,
+        amountCents: budgetCents,
+        description: budgetDescription.trim() || undefined,
       });
 
-      const responseText =
-        decision === "accepted"
-          ? "✓ Proposta de orçamento aceita! Prosseguindo para o pagamento com Mercado Pago."
-          : "✕ Proposta de orçamento recusada. Gostaria de solicitar alterações no escopo do serviço.";
+      setMessages((prev) => mergeUniqueMessages(prev, [created]));
+      setActiveConversaDetail((prev) =>
+        prev ? { ...prev, status_projeto: "AGUARDANDO_CLIENTE" } : prev,
+      );
+      setConversas((prev) =>
+        prev.map((c) =>
+          c.id === activeConversaId
+            ? { ...c, status_projeto: "AGUARDANDO_CLIENTE" }
+            : c,
+        ),
+      );
 
-      const statusMsg: ChatMessage = {
-        id: `dec-${Date.now()}`,
-        sender: "client",
-        senderName: user?.name || "Você",
-        text: responseText,
-        time: formattedTime,
-        type: "text",
-      };
-
-      return [...updated, statusMsg];
-    };
-
-    setClientMessages((prev) => updateBudgetInList(prev));
-    setTimeout(() => scrollToBottom("smooth"), 40);
+      setBudgetTitle("");
+      setBudgetCents(0);
+      setBudgetAmountError("");
+      setBudgetDescription("");
+      setShowBudgetModal(false);
+      setTimeout(() => scrollToBottom("smooth"), 40);
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : "Erro ao emitir proposta de orçamento.",
+      );
+    } finally {
+      setSubmittingBudget(false);
+    }
   };
-  /**
-   * Encerra a conversa atual.
-   * Não significa que o serviço foi concluído.
-   */
-  const handleCloseChat = () => {
-    if (activeChatIsClosed) return;
+
+  const handleClientBudgetDecision = async (
+    mensagemId: string,
+    decision: "ACEITA" | "REJEITADA",
+  ) => {
+    if (
+      isAccountInactive ||
+      isStaff ||
+      !activeConversaId ||
+      activeChatIsClosed ||
+      respondingProposalId
+    ) {
+      return;
+    }
+
+    setRespondingProposalId(mensagemId);
+    setApiError(null);
+
+    try {
+      const { proposal, confirmationMessage } =
+        await respondBudgetProposalApi(mensagemId, decision);
+
+      const nextStatus: StatusProjeto =
+        decision === "ACEITA" ? "APROVADO" : "ORCAMENTO";
+
+      setMessages((prev) =>
+        mergeUniqueMessages(
+          prev.map((m) => (m.id === proposal.id ? proposal : m)),
+          [confirmationMessage],
+        ),
+      );
+      setActiveConversaDetail((prev) =>
+        prev ? { ...prev, status_projeto: nextStatus } : prev,
+      );
+      setConversas((prev) =>
+        prev.map((c) =>
+          c.id === activeConversaId
+            ? { ...c, status_projeto: nextStatus }
+            : c,
+        ),
+      );
+      setTimeout(() => scrollToBottom("smooth"), 40);
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : "Erro ao responder à proposta de orçamento.",
+      );
+    } finally {
+      setRespondingProposalId(null);
+    }
+  };
+
+  const handleCloseChat = async () => {
+    if (!activeConversaId || activeChatIsClosed || updatingStatus) return;
 
     const confirmed = window.confirm(
       "Deseja realmente encerrar esta conversa? O serviço não será marcado como concluído.",
     );
-
     if (!confirmed) return;
 
-    if (activeSelection) {
-      updateAdminChat(activeSelection.chat.id, (chat) => ({
-        ...chat,
-        chatStatus: "closed",
-      }));
-    }
-
+    setUpdatingStatus(true);
+    setApiError(null);
     setShowQuickActions(false);
+
+    try {
+      const updated = await updateConversationStatusApi(
+        activeConversaId,
+        "FECHADO",
+      );
+      setActiveConversaDetail(updated);
+      setConversas((prev) =>
+        prev.map((c) =>
+          c.id === updated.id
+            ? { ...c, status_projeto: updated.status_projeto }
+            : c,
+        ),
+      );
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : "Erro ao encerrar conversa.",
+      );
+    } finally {
+      setUpdatingStatus(false);
+    }
   };
 
-  /**
-   * Conclui o serviço.
-   * Nesta versão, somente o administrador pode executar a ação.
-   */
-  const handleCompleteService = () => {
-    if (!isAdmin || !activeSelection) return;
-    if (activeSelection.chat.serviceStatus === "completed") return;
+  const handleCompleteService = async () => {
+    if (
+      !isStaff ||
+      !activeConversaId ||
+      activeChatIsClosed ||
+      updatingStatus
+    ) {
+      return;
+    }
 
     const confirmed = window.confirm(
       "Confirma que o serviço deste cliente foi concluído? Esta ação também encerrará a conversa.",
     );
-
     if (!confirmed) return;
 
-    updateAdminChat(activeSelection.chat.id, (chat) => ({
-      ...chat,
-      serviceStatus: "completed",
-      chatStatus: "closed",
-    }));
-
+    setUpdatingStatus(true);
+    setApiError(null);
     setShowQuickActions(false);
+
+    try {
+      const updated = await updateConversationStatusApi(
+        activeConversaId,
+        "COMPLETO",
+      );
+      setActiveConversaDetail(updated);
+      setConversas((prev) =>
+        prev.map((c) =>
+          c.id === updated.id
+            ? { ...c, status_projeto: updated.status_projeto }
+            : c,
+        ),
+      );
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : "Erro ao concluir o serviço.",
+      );
+    } finally {
+      setUpdatingStatus(false);
+    }
   };
 
-  /**
-   * Registra a avaliação localmente.
-   * A persistência definitiva dependerá do backend.
-   */
-  const handleSubmitRating = (e: FormEvent) => {
+  const handleSubmitRating = async (e: FormEvent) => {
     e.preventDefault();
+    if (
+      isStaff ||
+      !activeConversaId ||
+      rating < 1 ||
+      rating > 5 ||
+      activeStatusProjeto !== "CONCLUIDO" ||
+      submittingRating
+    ) {
+      return;
+    }
 
-    if (rating < 1 || rating > 5 || clientServiceStatus !== "completed") return;
+    setSubmittingRating(true);
+    setApiError(null);
 
-    setSubmittedRating({
-      score: rating,
-      comment: ratingComment.trim(),
-    });
-    setRatingSubmitted(true);
-    setShowRatingModal(false);
+    try {
+      const saved = await submitRatingApi(
+        activeConversaId,
+        rating,
+        ratingComment.trim() || undefined,
+      );
+      setAvaliacao(saved);
+      setShowRatingModal(false);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : "Erro ao enviar avaliação.",
+      );
+    } finally {
+      setSubmittingRating(false);
+    }
   };
 
   const normalizedSearch = searchTerm.trim().toLowerCase();
@@ -1004,26 +1154,25 @@ export default function Chat() {
         content="Converse com a equipe da Life Topografia, envie documentos e acompanhe suas propostas de orçamento."
       />
       <div className="chat-page">
-        {/* Conteúdo Principal */}
         <main className="chat-main">
           <div className="chat-title-container">
             <div className="chat-badge-row">
               <span
-                className={`chat-hierarchy-pill ${isAdmin ? "pill-admin" : "pill-client"}`}
+                className={`chat-hierarchy-pill ${isStaff ? "pill-admin" : "pill-client"}`}
               >
-                {isAdmin
-                  ? "PAINEL ADMINISTRATIVO (CONVERSÃO DXF & ORÇAMENTOS)"
+                {isStaff
+                  ? "PAINEL ADMINISTRATIVO (ATENDIMENTO & ORÇAMENTOS)"
                   : "ATENDIMENTO AO CLIENTE (PESSOA FÍSICA & EMPRESA)"}
               </span>
             </div>
             <h1 className="chat-title">
-              {isAdmin
+              {isStaff
                 ? "GERENCIAMENTO DE ATENDIMENTOS"
                 : "ATENDIMENTO & SUPORTE"}
             </h1>
             <p className="chat-subtitle">
-              {isAdmin
-                ? "Receba matrículas em PDF de clientes, converta as coordenadas georreferenciadas para DXF e emita propostas oficiais de orçamento."
+              {isStaff
+                ? "Receba matrículas em PDF ou arquivos DXF dos clientes, tire dúvidas técnicas e emita propostas oficiais de orçamento."
                 : "Converse com os agrimensores da Life Topografia, envie a certidão de matrícula em PDF e aprove seu orçamento com pagamento Mercado Pago."}
             </p>
             <div className="title-divider" aria-hidden="true">
@@ -1033,10 +1182,9 @@ export default function Chat() {
             </div>
           </div>
 
-          {/* Card Unificado de Chat com Hierarquia */}
           <section
             className={`chat-card ${
-              isAdmin
+              isStaff
                 ? mobileView === "list"
                   ? "mobile-view--list"
                   : "mobile-view--chat"
@@ -1044,14 +1192,12 @@ export default function Chat() {
             }`}
             aria-label="Central de Mensagens"
           >
-            {/* PAINEL LATERAL: 
-              - No modo ADMIN: Lista todos os clientes e solicitações em aberto.
-              - No modo CLIENTE: Mostra o canal direto com a Life Topografia e status. */}
+            {/* PAINEL LATERAL */}
             <aside className="chat-sidebar-panel">
               <div className="chat-sidebar-panel__header">
                 <div className="sidebar-header-top">
-                  <h2>{isAdmin ? "Atendimentos" : "Canal Oficial"}</h2>
-                  {isAdmin && (
+                  <h2>{isStaff ? "Atendimentos" : "Canal Oficial"}</h2>
+                  {isStaff && (
                     <div
                       className="sidebar-filter-tabs"
                       role="group"
@@ -1076,14 +1222,14 @@ export default function Chat() {
                     </div>
                   )}
                 </div>
-                {isAdmin && (
+                {isStaff && (
                   <div className="chat-search-box">
                     <span className="search-icon" aria-hidden="true">
                       🔍
                     </span>
                     <input
                       type="text"
-                      placeholder="Buscar nome, CNPJ/CPF ou assunto..."
+                      placeholder="Buscar nome, CNPJ/CPF ou status..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                       aria-label="Buscar clientes ou chamados"
@@ -1093,7 +1239,11 @@ export default function Chat() {
               </div>
 
               <div className="chat-conversations-list" role="list">
-                {isAdmin ? (
+                {loadingConversations ? (
+                  <div className="chat-empty-search" role="status">
+                    <p>Carregando atendimentos…</p>
+                  </div>
+                ) : isStaff ? (
                   filteredAdminClients.length === 0 ? (
                     <div className="chat-empty-search" role="status">
                       <span className="empty-search-icon" aria-hidden="true">
@@ -1102,7 +1252,9 @@ export default function Chat() {
                       <p>
                         {normalizedSearch
                           ? `Nenhum cliente encontrado para "${searchTerm}".`
-                          : "Nenhum atendimento não lido no momento."}
+                          : sidebarFilter === "unread"
+                            ? "Nenhum atendimento não lido no momento."
+                            : "Nenhum atendimento registrado no momento."}
                       </p>
                     </div>
                   ) : (
@@ -1119,7 +1271,7 @@ export default function Chat() {
                         (item) => item.chatStatus === "open",
                       );
                       const hasActiveChat = client.chats.some(
-                        (item) => item.id === activeChatId,
+                        (item) => item.id === activeConversaId,
                       );
                       const drawerId = `client-drawer-${client.id}`;
 
@@ -1138,7 +1290,7 @@ export default function Chat() {
                           >
                             <div className="conversation-avatar-box is-compact">
                               <div className="conversation-avatar">
-                                {client.clientName.charAt(0)}
+                                {client.clientName.charAt(0).toUpperCase()}
                               </div>
                               {hasOpenChat && (
                                 <span
@@ -1178,15 +1330,8 @@ export default function Chat() {
                               aria-label={`Atendimentos de ${client.clientName}`}
                             >
                               {client.chats.map((chat) => {
-                                const isChatActive = chat.id === activeChatId;
-                                const lastMsg =
-                                  chat.messages[chat.messages.length - 1];
-                                const previewText =
-                                  lastMsg?.type === "file"
-                                    ? `📎 Arquivo: ${lastMsg.file?.name}`
-                                    : lastMsg?.type === "budget"
-                                      ? `💼 Orçamento: ${formatBudgetAmountDisplay(lastMsg.budget?.amount || "")}`
-                                      : lastMsg?.text || "Inicie a conversa...";
+                                const isChatActive =
+                                  chat.id === activeConversaId;
 
                                 return (
                                   <button
@@ -1209,7 +1354,7 @@ export default function Chat() {
                                         aria-hidden="true"
                                       />
                                       <span className="client-chat-item__title">
-                                        {chat.title}
+                                        {chat.ticketCode} • {chat.title}
                                       </span>
                                       <span className="client-chat-item__time">
                                         {chat.lastMessageTime}
@@ -1218,7 +1363,9 @@ export default function Chat() {
 
                                     <div className="client-chat-item__bottom">
                                       <span className="client-chat-item__preview">
-                                        {previewText}
+                                        {chat.chatStatus === "closed"
+                                          ? "Atendimento encerrado"
+                                          : "Atendimento ativo"}
                                       </span>
                                       {chat.unreadCount > 0 && (
                                         <span className="client-chat-item__meta">
@@ -1238,23 +1385,70 @@ export default function Chat() {
                       );
                     })
                   )
+                ) : conversas.length > 0 ? (
+                  conversas.map((conv, index) => {
+                    const isSelected = conv.id === activeConversaId;
+                    const closed = isStatusClosed(conv.status_projeto);
+                    const ticketNum = String(conversas.length - index).padStart(
+                      2,
+                      "0",
+                    );
+                    return (
+                      <button
+                        key={conv.id}
+                        type="button"
+                        className={`conversation-item ${isSelected ? "is-active" : ""}`}
+                        onClick={() => setActiveConversaId(conv.id)}
+                        style={{
+                          width: "100%",
+                          border: "none",
+                          textAlign: "left",
+                        }}
+                      >
+                        <div className="conversation-avatar-box">
+                          <div className="conversation-avatar brand-avatar">
+                            LT
+                          </div>
+                          {!closed && (
+                            <span
+                              className="online-indicator"
+                              title="Conversa aberta"
+                            />
+                          )}
+                        </div>
+                        <div className="conversation-details">
+                          <div className="conversation-top-row">
+                            <span className="conversation-name">
+                              Life Topografia #{ticketNum}
+                            </span>
+                            <span className="conversation-time">
+                              {formatShortDate(conv.created_at)}
+                            </span>
+                          </div>
+                          <span className="conversation-role">
+                            {formatProjectStatusLabel(conv.status_projeto)}
+                          </span>
+                          <p className="conversation-preview">
+                            {conv.unreadCount > 0
+                              ? `${conv.unreadCount} nova(s) mensagem(ns)`
+                              : closed
+                                ? "Atendimento encerrado."
+                                : "Atendimento direto com os responsáveis técnicos."}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
                 ) : (
                   <div className="conversation-item is-active">
                     <div className="conversation-avatar-box">
                       <div className="conversation-avatar brand-avatar">LT</div>
-                      {clientChatStatus === "open" && (
-                        <span
-                          className="online-indicator"
-                          title="Conversa aberta"
-                        />
-                      )}
                     </div>
                     <div className="conversation-details">
                       <div className="conversation-top-row">
                         <span className="conversation-name">
                           Life Topografia
                         </span>
-                        <span className="conversation-time">Agora</span>
                       </div>
                       <span className="conversation-role">
                         CREA/SP • Engenharia &amp; Topografia
@@ -1269,8 +1463,8 @@ export default function Chat() {
 
               <div className="chat-sidebar-panel__footer">
                 <span className="channel-badge">
-                  {isAdmin
-                    ? "🛡️ Modo Administrador: Acesso completo ao sistema"
+                  {isStaff
+                    ? "🛡️ Modo Equipe: Acesso administrativo ao atendimento"
                     : "🔒 Conexão Segura: Cliente verificado via Supabase"}
                 </span>
               </div>
@@ -1278,11 +1472,10 @@ export default function Chat() {
 
             {/* PAINEL PRINCIPAL: Janela de Mensagens */}
             <div className="chat-window-panel">
-              {/* Header da Conversa Ativa */}
               <header className="chat-active-header">
                 <div className="chat-header-main">
                   <div className="chat-header-row-top">
-                    {isAdmin && (
+                    {isStaff && (
                       <button
                         type="button"
                         className="btn-mobile-back"
@@ -1308,10 +1501,12 @@ export default function Chat() {
                     )}
 
                     <div
-                      className={`active-attendant-avatar ${isAdmin ? "" : "brand-avatar"}`}
+                      className={`active-attendant-avatar ${isStaff ? "" : "brand-avatar"}`}
                       aria-hidden="true"
                     >
-                      {isAdmin ? currentChatTitle.charAt(0) : "LT"}
+                      {isStaff
+                        ? currentChatTitle.charAt(0).toUpperCase()
+                        : "LT"}
                       {!activeChatIsClosed && (
                         <span
                           className="online-indicator"
@@ -1328,18 +1523,20 @@ export default function Chat() {
                         >
                           {currentChatTitle}
                         </h3>
-                        <span
-                          className={`chat-status-label ${
-                            activeChatIsClosed ? "is-closed" : "is-open"
-                          }`}
-                        >
-                          <span className="status-dot" aria-hidden="true" />
-                          <span className="status-label-text">
-                            {activeChatIsClosed
-                              ? "Chat encerrado"
-                              : "Chat aberto"}
+                        {activeConversaId && (
+                          <span
+                            className={`chat-status-label ${
+                              activeChatIsClosed ? "is-closed" : "is-open"
+                            }`}
+                          >
+                            <span className="status-dot" aria-hidden="true" />
+                            <span className="status-label-text">
+                              {activeChatIsClosed
+                                ? "Chat encerrado"
+                                : "Chat aberto"}
+                            </span>
                           </span>
-                        </span>
+                        )}
                       </div>
 
                       <span
@@ -1368,24 +1565,24 @@ export default function Chat() {
                   </span>
                 </div>
 
-                {/* Ações e status do atendimento */}
                 <div className="active-header-actions">
-                  {isAdmin && activeSelection && (
+                  {isStaff && activeConversaId && (
                     <>
                       <button
                         type="button"
                         className="btn-header-budget"
                         onClick={() => setShowBudgetModal(true)}
-                        disabled={activeChatIsClosed}
+                        disabled={activeChatIsClosed || updatingStatus}
                       >
                         + Orçamento
                       </button>
 
-                      {activeSelection.chat.serviceStatus !== "completed" && (
+                      {!activeChatIsClosed && (
                         <button
                           type="button"
                           className="btn-complete-service"
-                          onClick={handleCompleteService}
+                          onClick={() => void handleCompleteService()}
+                          disabled={updatingStatus}
                         >
                           Concluir
                           <span className="action-btn-extra"> Serviço</span>
@@ -1394,11 +1591,12 @@ export default function Chat() {
                     </>
                   )}
 
-                  {!activeChatIsClosed && (
+                  {activeConversaId && !activeChatIsClosed && (
                     <button
                       type="button"
                       className="btn-close-chat"
-                      onClick={handleCloseChat}
+                      onClick={() => void handleCloseChat()}
+                      disabled={updatingStatus}
                       title="Encerrar conversa atual"
                     >
                       Encerrar
@@ -1407,6 +1605,32 @@ export default function Chat() {
                   )}
                 </div>
               </header>
+
+              {apiError && (
+                <div
+                  className="chat-closed-notice"
+                  role="alert"
+                  style={{
+                    backgroundColor: "#fef2f2",
+                    color: "#b91c1c",
+                    borderBottom: "1px solid #fecaca",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                  }}
+                >
+                  <span>{apiError}</span>
+                  <button
+                    type="button"
+                    className="btn-close-modal"
+                    onClick={() => setApiError(null)}
+                    aria-label="Fechar aviso de erro"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
 
               {/* Área de Mensagens */}
               <div
@@ -1420,218 +1644,289 @@ export default function Chat() {
                   <span>Canal Oficial de Atendimento • Life Topografia</span>
                 </div>
 
-                {activeMessages.length === 0 && (
+                {loadingConversations || loadingMessages ? (
+                  <div className="chat-empty-messages" role="status">
+                    <p>Carregando histórico da conversa…</p>
+                  </div>
+                ) : !activeConversaId ? (
                   <div className="chat-empty-messages">
                     <p>
-                      Nenhuma mensagem nesta conversa ainda. Inicie o
-                      atendimento enviando uma mensagem ou arquivo.
+                      {isStaff
+                        ? "Selecione um atendimento na lista lateral para visualizar o histórico."
+                        : "Nenhuma conversa disponível no momento."}
                     </p>
                   </div>
-                )}
-
-                {activeMessages.map((msg) => {
-                  const isUser = msg.sender === (isAdmin ? "admin" : "client");
-                  const isSystem = msg.type === "system";
-
-                  if (isSystem) {
-                    return (
-                      <div key={msg.id} className="system-notice-row">
-                        <span className="system-notice-icon">⚙️</span>
-                        <p>{msg.text}</p>
+                ) : (
+                  <>
+                    {messages.length === 0 && (
+                      <div className="chat-empty-messages">
+                        <p>
+                          Nenhuma mensagem nesta conversa ainda. Inicie o
+                          atendimento enviando uma mensagem ou arquivo.
+                        </p>
                       </div>
-                    );
-                  }
+                    )}
 
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`message-row ${isUser ? "message-row--user" : "message-row--attendant"}`}
-                    >
-                      {!isUser && (
+                    {messages.map((msg) => {
+                      const isSentByClient =
+                        msg.remetente_id === activeClientOwnerId;
+                      const isUser = isStaff ? !isSentByClient : isSentByClient;
+                      const senderName = isUser
+                        ? isStaff
+                          ? user?.name || "Life Topografia (Equipe)"
+                          : user?.name || "Você"
+                        : isStaff
+                          ? activeSelection?.client.clientName || "Cliente"
+                          : "Life Topografia (Atendimento Técnico)";
+                      const timeLabel = formatMessageTime(msg.created_at);
+
+                      const filePayload =
+                        msg.tipo_mensagem === "ARQUIVO"
+                          ? parseFileMessagePayload(msg.conteudo)
+                          : null;
+                      const matchedArquivo = filePayload
+                        ? arquivos.find(
+                            (a) => a.url_arquivo === filePayload.objectKey,
+                          )
+                        : undefined;
+                      const isDxfFile = Boolean(
+                        filePayload &&
+                          (filePayload.nomeArquivo
+                            .toLowerCase()
+                            .endsWith(".dxf") ||
+                            (filePayload.tipoArquivo as string) ===
+                              "application/dxf" ||
+                            (filePayload.tipoArquivo as string) ===
+                              "image/vnd.dxf"),
+                      );
+                      const isPdfFile = Boolean(
+                        filePayload &&
+                          !isDxfFile &&
+                          (filePayload.nomeArquivo
+                            .toLowerCase()
+                            .endsWith(".pdf") ||
+                            (filePayload.tipoArquivo as string) ===
+                              "application/pdf"),
+                      );
+
+                      const budgetPayload =
+                        msg.tipo_mensagem === "PROPOSTA"
+                          ? parseBudgetPayload(msg.conteudo)
+                          : null;
+
+                      const budgetBadgeStatus =
+                        budgetPayload?.status === "ACEITA"
+                          ? "accepted"
+                          : budgetPayload?.status === "REJEITADA"
+                            ? "rejected"
+                            : "pending";
+
+                      return (
                         <div
-                          className="message-sender-avatar"
-                          aria-hidden="true"
+                          key={msg.id}
+                          className={`message-row ${isUser ? "message-row--user" : "message-row--attendant"}`}
                         >
-                          {msg.senderName.charAt(0)}
-                        </div>
-                      )}
+                          {!isUser && (
+                            <div
+                              className="message-sender-avatar"
+                              aria-hidden="true"
+                            >
+                              {senderName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
 
-                      <div
-                        className={`message-bubble ${isUser ? "bubble--user" : "bubble--attendant"}`}
-                      >
-                        <span className="message-sender-label">
-                          {msg.senderName}
-                        </span>
-
-                        {/* Texto */}
-                        {msg.type === "text" && (
-                          <p className="message-text">{msg.text}</p>
-                        )}
-
-                        {/* Arquivo (PDF ou DXF) */}
-                        {msg.type === "file" && msg.file && (
                           <div
-                            className={`file-attachment-card ${msg.file.type === "dxf" ? "card-dxf" : "card-pdf"}`}
+                            className={`message-bubble ${isUser ? "bubble--user" : "bubble--attendant"}`}
                           >
-                            <div className="file-icon-badge" aria-hidden="true">
-                              {msg.file.type === "pdf" ? "📄" : "📐"}
-                            </div>
-                            <div className="file-info">
-                              <span className="file-name">{msg.file.name}</span>
-                              <span className="file-meta">
-                                <span className="file-size-value">
-                                  {msg.file.size}
-                                </span>{" "}
-                                •{" "}
-                                {msg.file.type === "pdf"
-                                  ? "Documento Matrícula (PDF)"
-                                  : "Arquivo CAD (DXF SIRGAS 2000)"}
-                              </span>
-                            </div>
+                            <span className="message-sender-label">
+                              {senderName}
+                            </span>
 
-                            <div className="file-actions-group">
-                              {/* Download do arquivo */}
-                              {msg.file.type === "dxf" &&
-                              msg.file.dxfContent ? (
-                                <button
-                                  type="button"
-                                  className="file-action-btn btn-dxf-download"
-                                  onClick={() =>
-                                    downloadDxfFile(
-                                      msg.file?.name || "projeto.dxf",
-                                      msg.file?.dxfContent || "",
-                                    )
-                                  }
-                                >
-                                  Baixar DXF
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="file-action-btn"
-                                  onClick={() =>
-                                    alert(
-                                      `Visualizando documento: ${msg.file?.name}`,
-                                    )
-                                  }
-                                >
-                                  Visualizar
-                                </button>
-                              )}
+                            {/* Texto */}
+                            {msg.tipo_mensagem === "TEXTO" && (
+                              <p className="message-text">{msg.conteudo}</p>
+                            )}
 
-                              {/* AÇÃO EXCLUSIVA DE ADMIN: CONVERTER COORDENADAS PARA DXF */}
-                              {isAdmin && msg.file.type === "pdf" && (
-                                <button
-                                  type="button"
-                                  className="btn-convert-dxf"
-                                  disabled={convertingPdfId === msg.id}
-                                  onClick={() =>
-                                    handleConvertPdfToDxf(
-                                      msg.id,
-                                      msg.file?.name || "documento.pdf",
-                                    )
-                                  }
-                                  title="Gera um DXF demonstrativo com coordenadas fictícias; não processa o PDF"
-                                >
-                                  {convertingPdfId === msg.id ? (
-                                    <span className="converting-spinner">
-                                      Convertendo...
-                                    </span>
-                                  ) : (
-                                    "📐 Gerar DXF de demonstração"
-                                  )}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Proposta de Orçamento Mercado Pago */}
-                        {msg.type === "budget" && msg.budget && (
-                          <div className="MercadoPago-proposal-card">
-                            <div className="MercadoPago-card-header">
-                              <span className="MercadoPago-brand-tag">
-                                MercadoPago®
-                              </span>
-                              <span
-                                className={`budget-status-badge status-${msg.budget.status}`}
+                            {/* Arquivo (PDF ou DXF) */}
+                            {msg.tipo_mensagem === "ARQUIVO" && filePayload && (
+                              <div
+                                className={`file-attachment-card ${isDxfFile ? "card-dxf" : "card-pdf"}`}
                               >
-                                {msg.budget.status === "pending" &&
-                                  "⏳ Aguardando Aprovação"}
-                                {msg.budget.status === "accepted" &&
-                                  "✓ Proposta Aceita"}
-                                {msg.budget.status === "rejected" &&
-                                  "✕ Proposta Recusada"}
-                              </span>
-                            </div>
-
-                            <h4 className="MercadoPago-service-name">
-                              {msg.budget.serviceTitle}
-                            </h4>
-                            <p className="MercadoPago-service-desc">
-                              {msg.budget.description}
-                            </p>
-
-                            <div className="MercadoPago-pricing-row">
-                              <span className="MercadoPago-label">
-                                Valor total do serviço:
-                              </span>
-                              <span className="MercadoPago-price">
-                                {formatBudgetAmountDisplay(msg.budget.amount)}
-                              </span>
-                            </div>
-
-                            {/* Se for CLIENTE: pode Aceitar ou Recusar a proposta */}
-                            {!isAdmin && msg.budget.status === "pending" && (
-                              <div className="budget-client-actions">
-                                <button
-                                  type="button"
-                                  className="btn-accept-budget"
-                                  onClick={() =>
-                                    handleClientBudgetDecision(
-                                      msg.budget!.id,
-                                      "accepted",
-                                    )
-                                  }
-                                  disabled={clientChatStatus === "closed"}
+                                <div
+                                  className="file-icon-badge"
+                                  aria-hidden="true"
                                 >
-                                  ✓ Aceitar Orçamento
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-reject-budget"
-                                  onClick={() =>
-                                    handleClientBudgetDecision(
-                                      msg.budget!.id,
-                                      "rejected",
-                                    )
-                                  }
-                                  disabled={clientChatStatus === "closed"}
-                                >
-                                  Recusar
-                                </button>
+                                  {isDxfFile ? "📐" : "📄"}
+                                </div>
+                                <div className="file-info">
+                                  <span className="file-name">
+                                    {filePayload.nomeArquivo}
+                                  </span>
+                                  <span className="file-meta">
+                                    {formatFileCategoryLabel(
+                                      filePayload.tipoArquivo,
+                                      isDxfFile,
+                                    )}
+                                  </span>
+                                </div>
+
+                                <div className="file-actions-group">
+                                  {isDxfFile && (
+                                    <button
+                                      type="button"
+                                      className="file-action-btn"
+                                      onClick={() =>
+                                        void handlePreviewDxfFile(
+                                          filePayload.objectKey,
+                                          filePayload.nomeArquivo,
+                                        )
+                                      }
+                                    >
+                                      👁 Visualizar Desenho
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    className={`file-action-btn ${isDxfFile ? "btn-dxf-download" : ""}`}
+                                    disabled={
+                                      Boolean(matchedArquivo) &&
+                                      downloadingFileId === matchedArquivo?.id
+                                    }
+                                    onClick={() =>
+                                      void handleDownloadFile(
+                                        filePayload.objectKey,
+                                      )
+                                    }
+                                  >
+                                    {matchedArquivo &&
+                                    downloadingFileId === matchedArquivo.id
+                                      ? "Baixando…"
+                                      : isDxfFile
+                                        ? "Baixar DXF"
+                                        : "Baixar"}
+                                  </button>
+
+                                  {canExtractPdf && isPdfFile && (
+                                    <button
+                                      type="button"
+                                      className="btn-convert-dxf"
+                                      disabled={Boolean(downloadingFileId)}
+                                      onClick={() =>
+                                        void handleOpenPdfInReader(
+                                          filePayload.objectKey,
+                                          filePayload.nomeArquivo,
+                                        )
+                                      }
+                                    >
+                                      📐 Extrair / Ler Matrícula
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             )}
 
-                            {/* Se o orçamento foi ACEITO: botão de pagamento Mercado Pago liberado */}
-                            {msg.budget.status === "accepted" && (
-                              <div className="MercadoPago-footer-actions">
-                                <Link
-                                  to="/pagamento"
-                                  className="MercadoPago-pay-button"
-                                >
-                                  💳 Pagar com Mercado Pago (Cartão ou Pix) →
-                                </Link>
-                              </div>
-                            )}
+                            {/* Proposta de Orçamento Mercado Pago */}
+                            {msg.tipo_mensagem === "PROPOSTA" &&
+                              budgetPayload && (
+                                <div className="MercadoPago-proposal-card">
+                                  <div className="MercadoPago-card-header">
+                                    <span className="MercadoPago-brand-tag">
+                                      MercadoPago®
+                                    </span>
+                                    <span
+                                      className={`budget-status-badge status-${budgetBadgeStatus}`}
+                                    >
+                                      {budgetPayload.status === "PENDENTE" &&
+                                        "⏳ Aguardando Aprovação"}
+                                      {budgetPayload.status === "ACEITA" &&
+                                        "✓ Proposta Aceita"}
+                                      {budgetPayload.status === "REJEITADA" &&
+                                        "✕ Proposta Recusada"}
+                                    </span>
+                                  </div>
+
+                                  <h4 className="MercadoPago-service-name">
+                                    {budgetPayload.serviceTitle}
+                                  </h4>
+                                  <p className="MercadoPago-service-desc">
+                                    {budgetPayload.description}
+                                  </p>
+
+                                  <div className="MercadoPago-pricing-row">
+                                    <span className="MercadoPago-label">
+                                      Valor total do serviço:
+                                    </span>
+                                    <span className="MercadoPago-price">
+                                      {formatCentsToBRL(
+                                        budgetPayload.amountCents,
+                                      )}
+                                    </span>
+                                  </div>
+
+                                  {!isStaff &&
+                                    budgetPayload.status === "PENDENTE" && (
+                                      <div className="budget-client-actions">
+                                        <button
+                                          type="button"
+                                          className="btn-accept-budget"
+                                          onClick={() =>
+                                            void handleClientBudgetDecision(
+                                              msg.id,
+                                              "ACEITA",
+                                            )
+                                          }
+                                          disabled={
+                                            isAccountInactive ||
+                                            activeChatIsClosed ||
+                                            respondingProposalId === msg.id
+                                          }
+                                        >
+                                          {respondingProposalId === msg.id
+                                            ? "Processando…"
+                                            : "✓ Aceitar Orçamento"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-reject-budget"
+                                          onClick={() =>
+                                            void handleClientBudgetDecision(
+                                              msg.id,
+                                              "REJEITADA",
+                                            )
+                                          }
+                                          disabled={
+                                            isAccountInactive ||
+                                            activeChatIsClosed ||
+                                            respondingProposalId === msg.id
+                                          }
+                                        >
+                                          Recusar
+                                        </button>
+                                      </div>
+                                    )}
+
+                                  {budgetPayload.status === "ACEITA" && (
+                                    <div className="MercadoPago-footer-actions">
+                                      <Link
+                                        to="/pagamento"
+                                        className="MercadoPago-pay-button"
+                                      >
+                                        💳 Pagar com Mercado Pago (Cartão ou
+                                        Pix) →
+                                      </Link>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                            <span className="message-time">{timeLabel}</span>
                           </div>
-                        )}
-
-                        <span className="message-time">{msg.time}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
                 <div ref={messagesEndRef} />
               </div>
 
@@ -1665,8 +1960,10 @@ export default function Chat() {
                 </button>
               )}
 
-              {/* Menu de Ações Rápidas (Anexar PDF / Gerar Orçamento) */}
-              {showQuickActions && (
+              {/* Menu de Ações Rápidas */}
+              {showQuickActions &&
+                !activeChatIsClosed &&
+                !isAccountInactive && (
                 <>
                   <div
                     className="quick-actions-backdrop"
@@ -1674,24 +1971,27 @@ export default function Chat() {
                     aria-hidden="true"
                   />
                   <div className="quick-actions-drawer" role="menu">
-                    {/* O Cliente e o Admin podem enviar PDF */}
                     <button
                       type="button"
                       className="quick-action-item"
+                      disabled={uploadingFile}
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <span className="quick-action-icon">📄</span>
                       <div>
-                        <strong>Enviar Matrícula (PDF)</strong>
+                        <strong>
+                          {uploadingFile
+                            ? "Enviando arquivo…"
+                            : "Enviar Arquivo (PDF ou DXF)"}
+                        </strong>
                         <p>
-                          Certidão de matrícula, escrituras ou memorial
-                          descritivo
+                          Certidão de matrícula em PDF (até 20 MB) ou projeto DXF
+                          (até 5 MB)
                         </p>
                       </div>
                     </button>
 
-                    {/* Exclusivo para Administrador: Gerar Orçamento */}
-                    {isAdmin ? (
+                    {isStaff ? (
                       <button
                         type="button"
                         className="quick-action-item"
@@ -1721,67 +2021,118 @@ export default function Chat() {
 
               {activeChatIsClosed ? (
                 <div className="chat-closed-notice" role="status">
-                  Este atendimento foi encerrado. Histórico disponível apenas
-                  para consulta.
+                  {activeConversaId
+                    ? isAccountInactive
+                      ? "Sua conta está temporariamente inativa (modo apenas leitura). Histórico disponível apenas para consulta."
+                      : "Este atendimento foi encerrado. Histórico disponível apenas para consulta."
+                    : isStaff
+                      ? "Selecione um atendimento para enviar mensagens."
+                      : isAccountInactive
+                        ? "Sua conta está temporariamente inativa (modo apenas leitura). A abertura de novos chamados está desabilitada."
+                        : "Carregando canal de atendimento…"}
                 </div>
               ) : (
-                /* Barra de Entrada de Mensagens */
-                <form className="chat-input-bar" onSubmit={handleSendMessage}>
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    style={{ display: "none" }}
-                    accept=".pdf,application/pdf"
-                    onChange={handleFileUpload}
-                  />
-
-                  <button
-                    type="button"
-                    className={`btn-action-trigger ${showQuickActions ? "is-active" : ""}`}
-                    onClick={() => setShowQuickActions(!showQuickActions)}
-                    aria-label="Abrir opções de anexo"
-                    title="Anexar matrícula em PDF ou ações rápidas"
-                  >
-                    +
-                  </button>
-
-                  <div
-                    className="chat-input-pill"
-                    data-replicated-value={inputText || inputPlaceholder}
-                  >
-                    <textarea
-                      ref={textareaRef}
-                      rows={1}
-                      className={`chat-text-input ${isInputScrollable ? "is-scrollable" : ""}`}
-                      placeholder={inputPlaceholder}
-                      value={inputText}
-                      onChange={(e) => setInputText(e.target.value)}
-                      aria-label="Mensagem de atendimento"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="btn-send-message"
-                    disabled={!inputText.trim()}
-                    aria-label="Enviar mensagem"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      aria-hidden="true"
+                <>
+                  {isAccountInactive && (
+                    <div
+                      className="chat-closed-notice"
+                      role="alert"
+                      style={{
+                        backgroundColor: "#fffbeb",
+                        color: "#92400e",
+                        borderTopColor: "#fde68a",
+                      }}
                     >
-                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                    </svg>
-                  </button>
-                </form>
+                      ⚠️ Sua conta está temporariamente inativa (modo apenas
+                      leitura). O envio de mensagens, anexos e abertura de novos
+                      chamados está desabilitado.
+                    </div>
+                  )}
+
+                  <form className="chat-input-bar" onSubmit={handleSendMessage}>
+                    <input
+                      type="file"
+                      ref={fileInputRef}
+                      style={{ display: "none" }}
+                      disabled={isAccountInactive}
+                      accept=".pdf,.dxf,application/pdf,application/dxf,image/vnd.dxf"
+                      onChange={(e) => void handleFileUpload(e)}
+                    />
+
+                    <button
+                      type="button"
+                      className={`btn-action-trigger ${showQuickActions ? "is-active" : ""}`}
+                      onClick={() => setShowQuickActions(!showQuickActions)}
+                      disabled={
+                        isAccountInactive || uploadingFile || sendingMessage
+                      }
+                      aria-label="Abrir opções de anexo"
+                      title={
+                        isAccountInactive
+                          ? "Conta temporariamente inativa (somente leitura)"
+                          : "Anexar PDF/DXF ou ações rápidas"
+                      }
+                    >
+                      +
+                    </button>
+
+                    <div
+                      className="chat-input-pill"
+                      data-replicated-value={
+                        isAccountInactive
+                          ? "Conta temporariamente inativa (modo apenas leitura)"
+                          : inputText || inputPlaceholder
+                      }
+                    >
+                      <textarea
+                        ref={textareaRef}
+                        rows={1}
+                        className={`chat-text-input ${isInputScrollable ? "is-scrollable" : ""}`}
+                        placeholder={
+                          isAccountInactive
+                            ? "Conta temporariamente inativa (modo apenas leitura)"
+                            : uploadingFile
+                              ? "Enviando arquivo para o servidor…"
+                              : inputPlaceholder
+                        }
+                        value={inputText}
+                        disabled={
+                          isAccountInactive || sendingMessage || uploadingFile
+                        }
+                        onChange={(e) => setInputText(e.target.value)}
+                        aria-label="Mensagem de atendimento"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn-send-message"
+                      disabled={
+                        isAccountInactive ||
+                        !inputText.trim() ||
+                        sendingMessage ||
+                        uploadingFile
+                      }
+                      aria-label="Enviar mensagem"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                      </svg>
+                    </button>
+                  </form>
+                </>
               )}
             </div>
           </section>
 
-          {!isAdmin &&
-            clientServiceStatus === "completed" &&
-            !ratingSubmitted && (
+          {!isStaff &&
+            !isAccountInactive &&
+            activeStatusProjeto === "CONCLUIDO" &&
+            !avaliacao && (
               <section
                 className="service-rating-prompt"
                 aria-labelledby="rating-prompt-title"
@@ -1801,15 +2152,14 @@ export default function Chat() {
               </section>
             )}
 
-          {!isAdmin && ratingSubmitted && (
+          {!isStaff && avaliacao && (
             <p className="rating-success-message" role="status">
-              Obrigado pela sua avaliação! Nota registrada nesta sessão:{" "}
-              {submittedRating?.score}/5.
+              Obrigado pela sua avaliação! Nota registrada: {avaliacao.nota}/5.
             </p>
           )}
 
-          {/* MODAL EXCLUSIVO DO ADMINISTRADOR: Criar Proposta de Orçamento */}
-          {showBudgetModal && isAdmin && (
+          {/* MODAL EXCLUSIVO DA EQUIPE: Criar Proposta de Orçamento */}
+          {showBudgetModal && isStaff && (
             <div className="budget-modal-backdrop" onClick={closeBudgetModal}>
               <div
                 className="budget-modal-content"
@@ -1827,6 +2177,7 @@ export default function Chat() {
                     type="button"
                     className="btn-close-modal"
                     onClick={closeBudgetModal}
+                    disabled={submittingBudget}
                     aria-label="Fechar modal"
                   >
                     ✕
@@ -1834,7 +2185,7 @@ export default function Chat() {
                 </header>
 
                 <form
-                  onSubmit={handleSendBudgetProposal}
+                  onSubmit={(e) => void handleSendBudgetProposal(e)}
                   className="budget-modal-form"
                 >
                   <div className="modal-field-group">
@@ -1846,6 +2197,9 @@ export default function Chat() {
                       type="text"
                       placeholder="Ex.: Demarcação de Divisa com GNSS RTK"
                       value={budgetTitle}
+                      minLength={3}
+                      maxLength={160}
+                      disabled={submittingBudget}
                       onChange={(e) => setBudgetTitle(e.target.value)}
                       required
                     />
@@ -1860,6 +2214,7 @@ export default function Chat() {
                       autoComplete="off"
                       placeholder="R$ 00,00"
                       value={formatCentsToBRL(budgetCents)}
+                      disabled={submittingBudget}
                       onChange={handleBudgetAmountChange}
                       onPaste={handleBudgetAmountPaste}
                       aria-invalid={Boolean(budgetAmountError)}
@@ -1892,8 +2247,10 @@ export default function Chat() {
                     <textarea
                       id="budget-service-desc"
                       rows={3}
+                      maxLength={2000}
                       placeholder="Ex.: Levantamento planialtimétrico cadastral, emissão de ART registrada no CREA/SP, memorial descritivo e arquivo DXF."
                       value={budgetDescription}
+                      disabled={submittingBudget}
                       onChange={(e) => setBudgetDescription(e.target.value)}
                     />
                   </div>
@@ -1903,25 +2260,35 @@ export default function Chat() {
                       type="button"
                       className="btn-modal-cancel"
                       onClick={closeBudgetModal}
+                      disabled={submittingBudget}
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
                       className="btn-modal-submit"
-                      disabled={budgetCents <= 0 || !budgetTitle.trim()}
+                      disabled={
+                        submittingBudget ||
+                        budgetCents <= 0 ||
+                        budgetTitle.trim().length < 3
+                      }
                     >
-                      Enviar Proposta ao Cliente
+                      {submittingBudget
+                        ? "Enviando…"
+                        : "Enviar Proposta ao Cliente"}
                     </button>
                   </footer>
                 </form>
               </div>
             </div>
           )}
-          {showRatingModal && !isAdmin && (
+
+          {showRatingModal && !isStaff && (
             <div
               className="budget-modal-backdrop"
-              onClick={() => setShowRatingModal(false)}
+              onClick={() => {
+                if (!submittingRating) setShowRatingModal(false);
+              }}
             >
               <div
                 className="budget-modal-content rating-modal-content"
@@ -1936,6 +2303,7 @@ export default function Chat() {
                     type="button"
                     className="btn-close-modal"
                     onClick={() => setShowRatingModal(false)}
+                    disabled={submittingRating}
                     aria-label="Fechar avaliação"
                   >
                     ✕
@@ -1943,7 +2311,7 @@ export default function Chat() {
                 </header>
 
                 <form
-                  onSubmit={handleSubmitRating}
+                  onSubmit={(e) => void handleSubmitRating(e)}
                   className="budget-modal-form"
                 >
                   <fieldset className="rating-fieldset">
@@ -1954,6 +2322,7 @@ export default function Chat() {
                           key={value}
                           type="button"
                           className={value <= rating ? "is-selected" : ""}
+                          disabled={submittingRating}
                           onClick={() => setRating(value)}
                           aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`}
                           aria-pressed={rating === value}
@@ -1974,6 +2343,7 @@ export default function Chat() {
                       maxLength={1000}
                       placeholder="Conte como foi sua experiência..."
                       value={ratingComment}
+                      disabled={submittingRating}
                       onChange={(e) => setRatingComment(e.target.value)}
                     />
                   </div>
@@ -1983,18 +2353,97 @@ export default function Chat() {
                       type="button"
                       className="btn-modal-cancel"
                       onClick={() => setShowRatingModal(false)}
+                      disabled={submittingRating}
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
                       className="btn-modal-submit"
-                      disabled={rating === 0}
+                      disabled={rating === 0 || submittingRating}
                     >
-                      Enviar Avaliação
+                      {submittingRating ? "Enviando…" : "Enviar Avaliação"}
                     </button>
                   </footer>
                 </form>
+              </div>
+            </div>
+          )}
+
+          {dxfPreviewModal && (
+            <div
+              className="budget-modal-backdrop"
+              onClick={() => setDxfPreviewModal(null)}
+            >
+              <div
+                className="budget-modal-content"
+                style={{ maxWidth: "860px", width: "95%" }}
+                onClick={(e) => e.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="dxf-preview-modal-title"
+              >
+                <header className="budget-modal-header">
+                  <span className="MercadoPago-badge-pill">
+                    Pré-visualização CAD (DXF)
+                  </span>
+                  <h3 id="dxf-preview-modal-title">
+                    {dxfPreviewModal.fileName}
+                  </h3>
+                  <button
+                    type="button"
+                    className="btn-close-modal"
+                    onClick={() => setDxfPreviewModal(null)}
+                    aria-label="Fechar pré-visualização DXF"
+                  >
+                    ✕
+                  </button>
+                </header>
+
+                <div className="budget-modal-form">
+                  {dxfPreviewModal.loading ? (
+                    <div
+                      role="status"
+                      style={{
+                        padding: "48px 20px",
+                        textAlign: "center",
+                        color: "#475569",
+                        fontWeight: 600,
+                      }}
+                    >
+                      Carregando desenho DXF…
+                    </div>
+                  ) : dxfPreviewModal.error ? (
+                    <p className="modal-field-error" role="alert">
+                      {dxfPreviewModal.error}
+                    </p>
+                  ) : dxfPreviewModal.content ? (
+                    <DxfViewer
+                      dxfContent={dxfPreviewModal.content}
+                      fileName={dxfPreviewModal.fileName}
+                      height={460}
+                    />
+                  ) : null}
+
+                  <footer className="budget-modal-footer">
+                    <button
+                      type="button"
+                      className="btn-modal-cancel"
+                      onClick={() => setDxfPreviewModal(null)}
+                    >
+                      Fechar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-modal-submit"
+                      onClick={() =>
+                        void handleDownloadFile(dxfPreviewModal.objectKey)
+                      }
+                    >
+                      Baixar DXF
+                    </button>
+                  </footer>
+                </div>
               </div>
             </div>
           )}

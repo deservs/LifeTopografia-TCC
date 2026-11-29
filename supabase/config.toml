@@ -1,1 +1,41 @@
 # Configuração do Supabase
+
+[auth]
+additional_redirect_urls = ["https://lifetopografia.vercel.app/*", "https://lifetopografia-copelas-projects.vercel.app/", "https://lifetopografia-copelas-projects.vercel.app/**", "https://lifetopografia-*-copelas-projects.vercel.app", "https://lifetopografia-*-copelas-projects.vercel.app/**"]
+password_requirements = "lower_upper_letters_digits_symbols"
+site_url = "https://lifetopografia.vercel.app/"
+
+[auth.captcha]
+enabled = false
+provider = "turnstile"
+
+[auth.email]
+enable_confirmations = true
+max_frequency = "1m0s"
+otp_expiry = 86400
+otp_length = 8
+secure_password_change = true
+
+[auth.mfa]
+max_enrolled_factors = 2
+
+[auth.rate_limit]
+email_sent = 30
+token_verifications = 1
+
+[auth.sms]
+enable_confirmations = true
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.email.notification.password_changed]
+enabled = true
+
+[db.pooler]
+default_pool_size = 15
+max_client_conn = 200
+
+[storage.vector]
+enabled = false

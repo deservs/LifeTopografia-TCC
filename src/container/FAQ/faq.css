@@ -396,6 +396,39 @@
   opacity: 0.9;
 }
 
+.faq-show-more-footer {
+  padding: 16px 24px;
+  background: rgba(0, 0, 0, 0.12);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  justify-content: center;
+}
+
+.faq-show-more-btn {
+  background-color: #ffffff;
+  color: #0b50bd;
+  border: none;
+  font-family: "Poppins", sans-serif;
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 10px 20px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    opacity 0.2s ease,
+    transform 0.15s ease;
+}
+
+.faq-show-more-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.faq-show-more-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
 /* =========================================================
    CARD DE CONTATO / SUPORTE INFERIOR
    ========================================================= */

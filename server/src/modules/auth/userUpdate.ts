@@ -37,7 +37,6 @@ export async function updateUserProfile(
       message: 'Nenhum campo para atualizar.',
     }
   }
-
   let oldAvatarUrl = user.user_metadata?.avatar_url as string | undefined
   if (data.avatarUrl !== undefined) {
     const { data: currentProfile } = await supabaseAdmin

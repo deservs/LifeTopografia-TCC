@@ -6,10 +6,12 @@ import {
   type ReactNode,
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
+import { apiRequest } from "../lib/apiClient";
 import { supabase } from "../lib/supabase/supabaseClient";
 import {
   normalizeAccountRole,
   normalizeProfileStatus,
+  type HelperPermissions,
   type UserProfile,
 } from "../types/auth.types";
 import { getAvatarPublicUrl } from "../utils/users/urlConversor";
@@ -52,14 +54,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return null;
           }
 
+          const role = normalizeAccountRole(data.tipo_perfil, data.cnpj);
+          let helperPermissions: HelperPermissions | undefined;
+
+          if (role === "AUXILIAR") {
+            const { data: permData, error: permError } = await supabase
+              .from("permissões_auxiliar")
+              .select(
+                "visualizar_cadastro_users, revisar_matricula_ocr, responder_chat, editar_inativar_users, acessar_baixar_arquivos, criar_editar_faq",
+              )
+              .eq("auxiliar_id", sessionUser.id)
+              .maybeSingle();
+
+            if (!permError && permData) {
+              helperPermissions = {
+                visualizar_cadastro_users: Boolean(
+                  permData.visualizar_cadastro_users,
+                ),
+                revisar_matricula_ocr: Boolean(permData.revisar_matricula_ocr),
+                responder_chat: Boolean(permData.responder_chat),
+                editar_inativar_users: Boolean(permData.editar_inativar_users),
+                acessar_baixar_arquivos: Boolean(
+                  permData.acessar_baixar_arquivos,
+                ),
+                criar_editar_faq: Boolean(permData.criar_editar_faq),
+              };
+            } else {
+              const apiPerm = await apiRequest<HelperPermissions | null>(
+                "/api/helper-permissions/me",
+              );
+              const rawPerm = apiPerm.ok ? apiPerm.data : null;
+              helperPermissions = {
+                visualizar_cadastro_users: Boolean(
+                  rawPerm?.visualizar_cadastro_users,
+                ),
+                revisar_matricula_ocr: Boolean(rawPerm?.revisar_matricula_ocr),
+                responder_chat: Boolean(rawPerm?.responder_chat),
+                editar_inativar_users: Boolean(rawPerm?.editar_inativar_users),
+                acessar_baixar_arquivos: Boolean(
+                  rawPerm?.acessar_baixar_arquivos,
+                ),
+                criar_editar_faq: Boolean(rawPerm?.criar_editar_faq),
+              };
+            }
+          }
+
           return {
             id: data.id,
             email: data.email ?? sessionUser.email ?? "",
             name: data.nome_ou_razao ?? "",
-            role: normalizeAccountRole(data.tipo_perfil, data.cnpj),
+            role,
             status: normalizeProfileStatus(data.status),
             cnpj: data.cnpj ?? undefined,
             avatarUrl: getAvatarPublicUrl(data.foto_url),
+            helperPermissions,
           };
         } finally {
           if (inFlightProfileRef.current?.userId === sessionUser.id) {

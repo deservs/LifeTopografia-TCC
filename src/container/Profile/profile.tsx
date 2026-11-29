@@ -27,6 +27,7 @@ import {
   type UserProfile,
 } from "../../types/auth.types";
 import AdminHelpersPanel from "./AdminHelpersPanel";
+import FaqManagerPanel from "./FaqManagerPanel";
 
 import "./profile.css";
 import NoticeModal from "../../components/Pop-Up/NoticeModal/noticeModal";
@@ -50,7 +51,7 @@ interface ProfileProps {
   initialMembers?: CompanyMember[];
 }
 
-type PageView = "profile" | "members" | "member" | "password" | "helpers";
+type PageView = "profile" | "members" | "member" | "password" | "helpers" | "faq";
 
 type PendingOtpAction = "email" | "senha" | "excluir_conta" | null;
 
@@ -583,6 +584,10 @@ export default function Profile({
 
   const company = !!profile && isCompanyRole(profile.role);
   const isAdmin = !!profile && profile.role.toUpperCase() === "ADMIN";
+  const isAuxiliar = !!profile && profile.role.toUpperCase() === "AUXILIAR";
+  const canManageFaq =
+    isAdmin ||
+    (isAuxiliar && Boolean(profile?.helperPermissions?.criar_editar_faq));
   const deletingAccount = action?.type === "delete_account";
   const confirmationPerson = deletingAccount ? profile : action?.member;
   const deletionPhrase = company
@@ -605,7 +610,9 @@ export default function Profile({
           ? "ALTERAR SENHA"
           : view === "helpers"
             ? "GERENCIAR AJUDANTES"
-            : "EDITAR PERFIL";
+            : view === "faq"
+              ? "GERENCIAR FAQ"
+              : "EDITAR PERFIL";
   const feedbackNode = feedback && (
     <p
       className={`profile-feedback${feedbackIsError ? " profile-feedback--error" : ""}`}
@@ -624,7 +631,7 @@ export default function Profile({
       />
       <div className="profile-page">
         <main
-          className={`profile-main${isAdmin && view === "helpers" ? " profile-main--wide" : ""}`}
+          className={`profile-main${(isAdmin && view === "helpers") || (canManageFaq && view === "faq") ? " profile-main--wide" : ""}`}
           aria-busy={loading}
         >
           <div className="profile-title-container">
@@ -712,9 +719,11 @@ export default function Profile({
                       <span>Status:</span>{" "}
                       {isAdmin
                         ? "Administrador"
-                        : company
-                          ? "Empresa"
-                          : "Pessoa Física"}
+                        : isAuxiliar
+                          ? "Auxiliar"
+                          : company
+                            ? "Empresa"
+                            : "Pessoa Física"}
                     </p>
                   </div>
                   <div className="profile-fields-grid">
@@ -784,6 +793,16 @@ export default function Profile({
                     >
                       Alterar senha <EditIcon />
                     </button>
+                    {canManageFaq && (
+                      <button
+                        className="profile-text-button"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => navigate("faq")}
+                      >
+                        Gerenciar FAQ <EditIcon />
+                      </button>
+                    )}
                     {isAdmin && (
                       <>
                         <button
@@ -1049,6 +1068,8 @@ export default function Profile({
               )}
 
               {isAdmin && view === "helpers" && <AdminHelpersPanel />}
+
+              {canManageFaq && view === "faq" && <FaqManagerPanel />}
             </>
           )}
         </main>

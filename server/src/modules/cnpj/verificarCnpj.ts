@@ -15,6 +15,7 @@ export async function isValidCNPJ(cnpj: string): Promise<CNPJValidationResult> {
    try {
         const response = await fetch(
           `https://brasilapi.com.br/api/cnpj/v1/${cnpjRegex}`,
+          { signal: AbortSignal.timeout(5000) },
         );
         if (response.status === 404 || response.status === 400) {
           return { valid: false, message: "O CNPJ informado não foi encontrado." };
