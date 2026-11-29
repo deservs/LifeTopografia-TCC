@@ -222,6 +222,7 @@ export default function FaqManagerPanel() {
             },
           },
         );
+        console.log("Updating FAQ item with ID:", editingId);
 
         if (!response.ok) {
           setFeedback({

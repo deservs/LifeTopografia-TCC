@@ -41,6 +41,8 @@ export interface EnrichedConversa extends ConversaRow {
   };
 }
 
+export type RemetenteLado = "EQUIPE_LIFE" | "CLIENTE";
+
 export interface MensagemRow {
   id: string;
   conversa_id: string;
@@ -49,6 +51,8 @@ export interface MensagemRow {
   conteudo: string;
   lida: boolean;
   created_at: string;
+  remetente_nome?: string | null;
+  remetente_lado?: RemetenteLado;
 }
 
 export interface ArquivoChatRow {

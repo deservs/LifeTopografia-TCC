@@ -1,5 +1,10 @@
 export type AccountRole =
-  "PESSOA_FISICA" | "EMPRESA" | "ADMIN" | "AUXILIAR" | "PESSOA_JURIDICA";
+  | "PESSOA_FISICA"
+  | "EMPRESA"
+  | "ADMIN"
+  | "AUXILIAR"
+  | "MEMBRO_EMPRESA"
+  | "PESSOA_JURIDICA";
 
 export type ProfileStatus =
   | "ATIVO"
@@ -58,6 +63,9 @@ export function normalizeAccountRole(
   if (token === "AUXILIAR") {
     return "AUXILIAR";
   }
+  if (token === "MEMBRO_EMPRESA") {
+    return "MEMBRO_EMPRESA";
+  }
   if (token === "PESSOA_JURIDICA" || token === "PJ") {
     return "PESSOA_JURIDICA";
   }
@@ -94,6 +102,8 @@ export function formatRoleLabel(role: AccountRole | string): string {
       return "Empresa";
     case "AUXILIAR":
       return "Auxiliar";
+    case "MEMBRO_EMPRESA":
+      return "Membro da Empresa";
     default:
       return "Pessoa Física";
   }

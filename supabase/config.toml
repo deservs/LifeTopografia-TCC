@@ -3,11 +3,12 @@
 [auth]
 additional_redirect_urls = ["https://lifetopografia.vercel.app/*", "https://lifetopografia-copelas-projects.vercel.app/", "https://lifetopografia-copelas-projects.vercel.app/**", "https://lifetopografia-*-copelas-projects.vercel.app", "https://lifetopografia-*-copelas-projects.vercel.app/**"]
 password_requirements = "lower_upper_letters_digits_symbols"
-site_url = "https://lifetopografia.vercel.app/"
+site_url = "https://lifetopografia-copelas-projects.vercel.app/"
 
 [auth.captcha]
-enabled = false
+enabled = true
 provider = "turnstile"
+secret = "0x4AAAAAAFabYGylQNrpP_tCXE_U4_cMmU8"
 
 [auth.email]
 enable_confirmations = true
@@ -32,6 +33,7 @@ verify_enabled = true
 
 [auth.email.notification.password_changed]
 enabled = true
+subject = "Sua senha foi alterada"
 
 [db.pooler]
 default_pool_size = 15

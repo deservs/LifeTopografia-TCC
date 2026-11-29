@@ -16,8 +16,10 @@ import {
 } from "./modules/admin/listUsers.js";
 import {
   canManageFaq,
+  deleteHelperRule,
   getOwnHelperPermissions,
   listHelpersWithPermissions,
+  removeHelper,
   upsertHelperPermissions,
 } from "./modules/admin/helperPermissions.js";
 import {
@@ -266,9 +268,9 @@ app.patch(
               { message: "A chave do avatar fornecida não é válida." },
             )
             .optional(),
-          })
-          .refine((data) => Object.keys(data).length > 0, {
-            message: "Pelo menos um campo deve ser fornecido.",
+        })
+        .refine((data) => Object.keys(data).length > 0, {
+          message: "Pelo menos um campo deve ser fornecido.",
         })
         .safeParse(request.body);
 
@@ -356,7 +358,12 @@ app.put(
         });
       }
 
-      const newUrl = await UrlFileGenerator(userId, avatarType, avatarSize,'profile');
+      const newUrl = await UrlFileGenerator(
+        userId,
+        avatarType,
+        avatarSize,
+        "profile",
+      );
       if (!newUrl.ok) {
         return reply.code(400).send({
           ok: false,
@@ -818,7 +825,7 @@ app.get(
       const parsedQuery = z
         .object({
           page: z.coerce.number().int().min(1).default(1),
-          limit: z.coerce.number().int().min(1).max(50).default(10),
+          limit: z.coerce.number().int().min(1).max(100).default(10),
           search: z.string().trim().max(120).optional(),
           type: z.enum(["PESSOA_FISICA", "EMPRESA"]).optional(),
         })
@@ -1482,61 +1489,74 @@ app.post(
         id: z.string().uuid({ message: "ID da conversa inválido." }),
       })
       .safeParse(request.params);
-      const parsedBody = z
+    const parsedBody = z
       .object({
-        tipo_arquivo: z.enum(["application/pdf", "application/dxf", "image/vnd.dxf"], {
-          message: "Tipo de arquivo inválido. Apenas PDF e DXF são permitidos.",
-        }),
-        tamanho_bytes: z.number().int().positive({ message: "O tamanho do arquivo deve ser positivo." }),
-        nome_arquivo: z.string().trim().min(1, { message: "O nome do arquivo não pode estar vazio." }).max(180, { message: "O nome do arquivo não pode exceder 180 caracteres." }),
+        tipo_arquivo: z.enum(
+          ["application/pdf", "application/dxf", "image/vnd.dxf"],
+          {
+            message:
+              "Tipo de arquivo inválido. Apenas PDF e DXF são permitidos.",
+          },
+        ),
+        tamanho_bytes: z
+          .number()
+          .int()
+          .positive({ message: "O tamanho do arquivo deve ser positivo." }),
+        nome_arquivo: z
+          .string()
+          .trim()
+          .min(1, { message: "O nome do arquivo não pode estar vazio." })
+          .max(180, {
+            message: "O nome do arquivo não pode exceder 180 caracteres.",
+          }),
       })
       .safeParse(request.body);
-      if (!parsedParams.success) {
-        return reply.code(400).send({
+    if (!parsedParams.success) {
+      return reply.code(400).send({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: "Dados inválidos.",
+        fieldErrors: parsedParams.error.flatten().fieldErrors,
+      });
+    }
+    if (!parsedBody.success) {
+      return reply.code(400).send({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: "Dados inválidos.",
+        fieldErrors: parsedBody.error.flatten().fieldErrors,
+      });
+    }
+    try {
+      const response = await getRealRole(request.user.id);
+      const userRole = response;
+      const userId = request.user.id;
+      const conversaId = parsedParams.data.id;
+      const result = await requestChatUploadUrl(
+        userId,
+        userRole,
+        conversaId,
+        parsedBody.data,
+      );
+      return reply.code(200).send({
+        ok: true,
+        data: result,
+      });
+    } catch (error) {
+      if (error instanceof ChatDomainError) {
+        return reply.code(error.statusCode).send({
           ok: false,
-          code: "VALIDATION_ERROR",
-          message: "Dados inválidos.",
-          fieldErrors: parsedParams.error.flatten().fieldErrors,
+          code: error.code,
+          message: error.message,
         });
       }
-      if (!parsedBody.success) {
-        return reply.code(400).send({
-          ok: false,
-          code: "VALIDATION_ERROR",
-          message: "Dados inválidos.",
-          fieldErrors: parsedBody.error.flatten().fieldErrors,
-        });
-      }
-      try {
-        const response = await getRealRole(request.user.id);
-        const userRole = response;
-        const userId = request.user.id;
-        const conversaId = parsedParams.data.id;
-        const result = await requestChatUploadUrl(
-          userId,
-          userRole,
-          conversaId,
-          parsedBody.data
-        );
-        return reply.code(200).send({
-          ok: true,
-          data: result,
-        });
-      } catch (error) {
-        if (error instanceof ChatDomainError) {
-          return reply.code(error.statusCode).send({
-            ok: false,
-            code: error.code,
-            message: error.message,
-          });
-        }
-        request.log.error({ err: error }, "Erro ao gerar URL pré-assinada");
-        return reply.code(500).send({
-          ok: false,
-          code: "INTERNAL_ERROR",
-          message: "Erro interno no servidor.",
-        });
-      }
+      request.log.error({ err: error }, "Erro ao gerar URL pré-assinada");
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
   },
 );
 
@@ -1558,7 +1578,7 @@ app.get(
         fieldErrors: parsedParams.error.flatten().fieldErrors,
       });
     }
-    
+
     try {
       const userId = request.user.id;
       const fileId = parsedParams.data.id;
@@ -1596,13 +1616,31 @@ app.post(
       })
       .safeParse(request.params);
 
-      const parsedBody = z
+    const parsedBody = z
       .object({
-        categoria_arquivo: z.enum(["MAPA", "COORDENADAS", "PROJETO", "COMPROVANTE", "OUTRO"], {
-          message: "Tipo de arquivo inválido. Apenas PDF e DXF são permitidos.",
-        }),
-        nome_arquivo: z.string().trim().min(1, { message: "O nome do arquivo não pode estar vazio." }).max(180, { message: "O nome do arquivo não pode exceder 180 caracteres." }),
-        objectKey: z.string().trim().min(10, { message: "A chave do objeto deve ter pelo menos 10 caracteres." }).max(300, { message: "A chave do objeto não pode exceder 300 caracteres." }),
+        categoria_arquivo: z.enum(
+          ["MAPA", "COORDENADAS", "PROJETO", "COMPROVANTE", "OUTRO"],
+          {
+            message:
+              "Tipo de arquivo inválido. Apenas PDF e DXF são permitidos.",
+          },
+        ),
+        nome_arquivo: z
+          .string()
+          .trim()
+          .min(1, { message: "O nome do arquivo não pode estar vazio." })
+          .max(180, {
+            message: "O nome do arquivo não pode exceder 180 caracteres.",
+          }),
+        objectKey: z
+          .string()
+          .trim()
+          .min(10, {
+            message: "A chave do objeto deve ter pelo menos 10 caracteres.",
+          })
+          .max(300, {
+            message: "A chave do objeto não pode exceder 300 caracteres.",
+          }),
       })
       .safeParse(request.body);
 
@@ -1623,16 +1661,21 @@ app.post(
         fieldErrors: parsedBody.error.flatten().fieldErrors,
       });
     }
-    try{
+    try {
       const userId = request.user.id;
       const conversaId = parsedParams.data.id;
       const role = await getRealRole(userId);
-      const result = await confirmChatUpload(userId, role, conversaId, parsedBody.data);
+      const result = await confirmChatUpload(
+        userId,
+        role,
+        conversaId,
+        parsedBody.data,
+      );
       return reply.code(201).send({
         ok: true,
         data: result,
       });
-    }catch (error) {
+    } catch (error) {
       if (error instanceof ChatDomainError) {
         return reply.code(error.statusCode).send({
           ok: false,
@@ -1666,7 +1709,7 @@ const servicoImageUrlSchema = z
   .refine(
     (val) => {
       if (val.length === 0) return true;
-      if (/^users\/[^/]+\/image-\d+\.(jpg|png|webp)$/.test(val)) return true;
+      if (/^users\/[^/]+\/service-image-\d+\.(jpg|png|webp)$/.test(val)) return true;
       try {
         const parsed = new URL(val);
         return parsed.protocol === "https:" || parsed.protocol === "http:";
@@ -1745,8 +1788,8 @@ app.get(
   },
 );
 
-app.put(
-  "/api/admin/helpers/:auxiliarId/permissions",
+app.post(
+  "/api/admin/helpers/:auxiliarId/rules",
   { preHandler: [getUserFromRequest] },
   async (request, reply) => {
     try {
@@ -1766,7 +1809,20 @@ app.put(
         })
         .safeParse(request.params);
 
-      const parsedBody = helperPermissionsBodySchema.safeParse(request.body);
+      const parsedBody = z
+        .object({
+          targetUserId: z
+            .string()
+            .uuid({ message: "ID do usuário alvo inválido." })
+            .nullable()
+            .optional()
+            .default(null),
+          permissions: helperPermissionsBodySchema.refine(
+            (perms) => Object.values(perms).some(Boolean),
+            { message: "Selecione ao menos uma permissão." },
+          ),
+        })
+        .safeParse(request.body);
 
       if (!parsedParams.success || !parsedBody.success) {
         return reply.code(400).send({
@@ -1786,7 +1842,8 @@ app.put(
 
       const result = await upsertHelperPermissions(
         parsedParams.data.auxiliarId,
-        parsedBody.data,
+        parsedBody.data.permissions,
+        parsedBody.data.targetUserId ?? null,
       );
 
       if (!result.ok) {
@@ -1879,7 +1936,7 @@ app.put(
         request.user.id,
         parseResult.data.imageType,
         parseResult.data.imageSize,
-        'service'
+        "service",
       );
 
       if (!newUrl.ok) {
@@ -2056,7 +2113,6 @@ app.patch(
           },
         });
       }
-
       const result = await updateServico(parsedParams.data.id, parsedBody.data);
       if (!result.ok) {
         return reply.code(result.httpStatus).send({
@@ -2128,6 +2184,214 @@ app.delete(
       });
     } catch (error) {
       request.log.error(error, "Erro ao excluir item de FAQ/serviço:");
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
+  },
+);
+app.delete(
+  "/api/admin/helpers/:auxiliarId/rules/:ruleId",
+  { preHandler: [getUserFromRequest] },
+  async (request, reply) => {
+    try {
+      const admin = await isAdminUser(request.user.id);
+      if (!admin) {
+        return reply.code(403).send({
+          ok: false,
+          code: "FORBIDDEN",
+          message:
+            "Apenas administradores podem alterar permissões de ajudantes.",
+        });
+      }
+      const parsedParams = z
+        .object({
+          auxiliarId: z.string().uuid({ message: "ID do ajudante inválido." }),
+          ruleId: z.string().uuid({ message: "ID da regra inválido." }),
+        })
+        .safeParse(request.params);
+
+      if (!parsedParams.success) {
+        return reply.code(400).send({
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message: "Dados inválidos.",
+          fieldErrors: parsedParams.error.flatten().fieldErrors,
+        });
+      }
+
+      const result = await deleteHelperRule(
+        parsedParams.data.auxiliarId,
+        parsedParams.data.ruleId,
+      );
+      if (!result.ok) {
+        return reply.code(result.httpStatus).send({
+          ok: false,
+          code: result.code,
+          message: result.message,
+        });
+      }
+
+      return reply.code(200).send({
+        ok: true,
+        data: result.data,
+      });
+    } catch (error) {
+      request.log.error(
+        error,
+        "Erro ao excluir regra de permissão de ajudante:",
+      );
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
+  },
+);
+
+app.delete(
+  "/api/admin/helpers/:auxiliarId",
+  { preHandler: [getUserFromRequest] },
+  async (request, reply) => {
+    try {
+      const admin = await isAdminUser(request.user.id);
+      if (!admin) {
+        return reply.code(403).send({
+          ok: false,
+          code: "FORBIDDEN",
+          message: "Apenas administradores podem remover ajudantes.",
+        });
+      }
+
+      const parsedParams = z
+        .object({
+          auxiliarId: z.string().uuid({ message: "ID do ajudante inválido." }),
+        })
+        .safeParse(request.params);
+
+      if (!parsedParams.success) {
+        return reply.code(400).send({
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message: "Dados inválidos.",
+          fieldErrors: parsedParams.error.flatten().fieldErrors,
+        });
+      }
+
+      const result = await removeHelper(parsedParams.data.auxiliarId);
+      if (!result.ok) {
+        return reply.code(result.httpStatus).send({
+          ok: false,
+          code: result.code,
+          message: result.message,
+        });
+      }
+
+      return reply.code(200).send({
+        ok: true,
+        data: result.data,
+      });
+    } catch (error) {
+      request.log.error(error, "Erro ao remover ajudante:");
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
+  },
+);
+app.post(
+  "/api/admin/helpers",
+  { preHandler: [getUserFromRequest] },
+  async (request, reply) => {
+    try {
+      const admin = await isAdminUser(request.user.id);
+      if (!admin) {
+        return reply.code(403).send({
+          ok: false,
+          code: "FORBIDDEN",
+          message: "Apenas administradores podem criar novos ajudantes.",
+        });
+      }
+
+      const parsedBody = z
+        .object({
+          email: z.string().email({ message: "Email inválido." }),
+          name: z.string().trim().min(1, { message: "O nome é obrigatório." }),
+        })
+        .safeParse(request.body);
+
+      if (!parsedBody.success) {
+        return reply.code(400).send({
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message: "Dados inválidos.",
+          fieldErrors: parsedBody.error.flatten().fieldErrors,
+        });
+      }
+      const { data: inviteUser, error: inviteError } =
+        await supabaseAdmin.auth.admin.inviteUserByEmail(
+          parsedBody.data.email,
+          { data: { nome_ou_razao: parsedBody.data.name } },
+        );
+      if (inviteError || !inviteUser?.user) {
+        request.log.error(inviteError, "Erro ao criar novo ajudante:");
+        return reply.code(500).send({
+          ok: false,
+          code: "INTERNAL_ERROR",
+          message: "Erro interno no servidor.",
+        });
+      }
+      const { error: updateError } = await supabaseAdmin
+        .from("perfis")
+        .update({
+          tipo_perfil: "AUXILIAR",
+          status: "PENDENTE",
+          nome_ou_razao: parsedBody.data.name,
+        })
+        .eq("id", inviteUser.user.id);
+      if (updateError) {
+        await supabaseAdmin.auth.admin.deleteUser(inviteUser.user.id);
+        request.log.error(
+          updateError,
+          "Erro ao atualizar tipo de perfil do ajudante:",
+        );
+        return reply.code(500).send({
+          ok: false,
+          code: "INTERNAL_ERROR",
+          message: "Erro interno no servidor.",
+        });
+      }
+      const { data: userData, error: userError } = await supabaseAdmin
+        .from("funcionario_autorizado")
+        .insert({ id: inviteUser.user.id, created_by: request.user.id })
+        .select("id")
+        .single();
+      if (userError || !userData) {
+        await supabaseAdmin.auth.admin.deleteUser(inviteUser.user.id);
+        request.log.error(userError, "Erro ao criar novo ajudante:");
+        return reply.code(500).send({
+          ok: false,
+          code: "INTERNAL_ERROR",
+          message: "Erro interno no servidor.",
+        });
+      }
+      return reply.code(201).send({
+        ok: true,
+        data: {
+          id: inviteUser.user.id,
+          name: parsedBody.data.name,
+          email: inviteUser.user.email ?? parsedBody.data.email,
+          status: "PENDENTE",
+          rules: [],
+        },
+      });
+    } catch (error) {
+      request.log.error(error, "Erro ao criar novo ajudante:");
       return reply.code(500).send({
         ok: false,
         code: "INTERNAL_ERROR",

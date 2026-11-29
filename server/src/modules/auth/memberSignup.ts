@@ -29,6 +29,7 @@ export async function MemberSignUp(
     data: {
       nome_ou_razao: nome,
       company_id: company_id,
+      tipo_perfil: 'MEMBRO_EMPRESA',
     },
   })
 

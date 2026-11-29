@@ -1,8 +1,69 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { apiRequest } from "../../lib/apiClient";
 import type { HelperPermissions } from "../../types/auth.types";
 
-type PermissionKey = keyof HelperPermissions;
+export type PermissionKey = keyof HelperPermissions;
+export type HelperStatus = "ATIVO" | "PENDENTE";
+
+export interface HelperRuleDto {
+  id: string;
+  targetUserId: string | null;
+  targetUserName?: string | null;
+  targetUserDocument?: string | null;
+  permissions: HelperPermissions;
+}
+
+export interface AdminHelperDto {
+  id: string;
+  name: string;
+  email: string;
+  status: HelperStatus;
+  rules: HelperRuleDto[];
+}
+
+export interface CreateHelperRequest {
+  name: string;
+  email: string;
+}
+
+export interface DeleteHelperResponse {
+  id: string;
+  removed: true;
+}
+
+export interface CreateHelperRuleRequest {
+  targetUserId: string | null;
+  permissions: HelperPermissions;
+}
+
+export interface DeleteHelperRuleResponse {
+  id: string;
+  removed: true;
+}
+
+interface AdminUserScopeDto {
+  id: string;
+  name?: string | null;
+  nome_ou_razao?: string | null;
+  email?: string | null;
+  accountType?: string | null;
+  tipo_perfil?: string | null;
+  cnpj?: string | null;
+  status?: string | null;
+}
+
+interface AdminUsersPaginationDto {
+  page?: number;
+  limit?: number;
+  total?: number;
+  totalPages?: number;
+}
 
 interface PermissionOption {
   key: PermissionKey;
@@ -16,34 +77,19 @@ interface TargetScopeOption {
   isGlobal: boolean;
 }
 
-interface HelperPermissionRule {
-  id: string;
-  scopeId: string;
-  scopeLabel: string;
-  isGlobal: boolean;
-  permissions: PermissionKey[];
-}
-
-interface AdminHelper {
-  id: string;
-  name: string;
-  email: string;
-  status: "ATIVO" | "PENDENTE" | "AFASTADO";
-  rules: HelperPermissionRule[];
-}
-
-interface BackendHelperPermissionsRow {
-  id: string;
-  name: string;
-  email: string;
-  status: "ATIVO" | "PENDENTE" | "AFASTADO" | "EXCLUIDO";
-  permissions: HelperPermissions;
-}
-
 interface FeedbackState {
   message: string;
   isError: boolean;
 }
+
+const GLOBAL_SCOPE_ID = "global";
+
+const GLOBAL_SCOPE_OPTION: TargetScopeOption = {
+  id: GLOBAL_SCOPE_ID,
+  label: "Todos os usuários (Acesso Global)",
+  shortLabel: "Global",
+  isGlobal: true,
+};
 
 const PERMISSION_OPTIONS: readonly PermissionOption[] = [
   { key: "visualizar_cadastro_users", label: "Visualizar cadastro de usuários" },
@@ -72,8 +118,24 @@ const EMPTY_PERMISSIONS: HelperPermissions = {
   criar_editar_faq: false,
 };
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_SCOPE_ROLES = new Set([
+  "PESSOA_FISICA",
+  "EMPRESA",
+  "PESSOA_JURIDICA",
+]);
+
+function normalizePermissions(
+  perms?: Partial<HelperPermissions> | null,
+): HelperPermissions {
+  return {
+    visualizar_cadastro_users: Boolean(perms?.visualizar_cadastro_users),
+    revisar_matricula_ocr: Boolean(perms?.revisar_matricula_ocr),
+    responder_chat: Boolean(perms?.responder_chat),
+    editar_inativar_users: Boolean(perms?.editar_inativar_users),
+    acessar_baixar_arquivos: Boolean(perms?.acessar_baixar_arquivos),
+    criar_editar_faq: Boolean(perms?.criar_editar_faq),
+  };
+}
 
 function permissionsObjToKeys(perms: HelperPermissions): PermissionKey[] {
   return PERMISSION_OPTIONS.map((opt) => opt.key).filter((key) =>
@@ -81,76 +143,145 @@ function permissionsObjToKeys(perms: HelperPermissions): PermissionKey[] {
   );
 }
 
-function rulesToPermissionsObj(
-  rules: HelperPermissionRule[],
-): HelperPermissions {
+function keysToPermissionsObj(keys: PermissionKey[]): HelperPermissions {
   const result: HelperPermissions = { ...EMPTY_PERMISSIONS };
-  for (const rule of rules) {
-    for (const key of rule.permissions) {
-      result[key] = true;
-    }
+  for (const key of keys) {
+    result[key] = true;
   }
   return result;
 }
 
-const TARGET_SCOPE_OPTIONS: readonly TargetScopeOption[] = [
-  {
-    id: "global",
-    label: "Todos os usuários (Acesso Global)",
-    shortLabel: "Global",
-    isGlobal: true,
-  },
-  {
-    id: "client-alpha",
-    label: "Construtora Alpha — CNPJ 12.345.678/0001-90",
-    shortLabel: "Construtora Alpha — CNPJ 12.345.678/0001-90",
-    isGlobal: false,
-  },
-  {
-    id: "client-maria",
-    label: "Maria Oliveira",
-    shortLabel: "Maria Oliveira",
-    isGlobal: false,
-  },
-  {
-    id: "client-paulista",
-    label: "Topografia Paulista Ltda — CNPJ 45.678.910/0001-22",
-    shortLabel: "Topografia Paulista Ltda — CNPJ 45.678.910/0001-22",
-    isGlobal: false,
-  },
-];
+function formatCnpj(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
 
-const INITIAL_HELPERS: AdminHelper[] = [
-  {
-    id: "helper-1",
-    name: "João Silva",
-    email: "joao.silva@lifetopografia.com.br",
-    status: "ATIVO",
-    rules: [
-      {
-        id: "rule-1",
-        scopeId: "global",
-        scopeLabel: "Global",
-        isGlobal: true,
-        permissions: ["visualizar_cadastro_users", "responder_chat"],
-      },
-      {
-        id: "rule-2",
-        scopeId: "client-alpha",
-        scopeLabel: "Construtora Alpha — CNPJ 12.345.678/0001-90",
-        isGlobal: false,
-        permissions: ["revisar_matricula_ocr", "acessar_baixar_arquivos"],
-      },
-    ],
-  },
-  {
-    id: "helper-2",
-    name: "Camila Ferreira",
-    email: "camila.ferreira@lifetopografia.com.br",
-    status: "PENDENTE",
-    rules: [],
-  },
-];
+  const clean = trimmed.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (clean.length === 14) {
+    return clean.replace(
+      /^([A-Z0-9]{2})([A-Z0-9]{3})([A-Z0-9]{3})([A-Z0-9]{4})([A-Z0-9]{2})$/,
+      "$1.$2.$3/$4-$5",
+    );
+  }
+  return trimmed;
+}
+
+function formatClientScopeLabel(
+  name: string,
+  options: { isCompany: boolean; cnpj?: string | null; email?: string | null },
+): string {
+  const cleanName = name.trim() || "Cliente sem nome";
+  if (options.isCompany) {
+    const formattedCnpj = formatCnpj(options.cnpj);
+    return formattedCnpj ? `${cleanName} — CNPJ ${formattedCnpj}` : cleanName;
+  }
+
+  const cleanEmail = options.email?.trim();
+  return cleanEmail ? `${cleanName} — ${cleanEmail}` : cleanName;
+}
+
+function normalizeHelperDto(raw: AdminHelperDto): AdminHelperDto {
+  const rules: HelperRuleDto[] = Array.isArray(raw.rules)
+    ? raw.rules.map((rule) => ({
+        id: rule.id,
+        targetUserId: rule.targetUserId ?? null,
+        targetUserName: rule.targetUserName ?? null,
+        targetUserDocument: rule.targetUserDocument ?? null,
+        permissions: normalizePermissions(rule.permissions),
+      }))
+    : [];
+
+  return {
+    id: raw.id,
+    name: raw.name?.trim() || "Ajudante sem nome",
+    email: raw.email?.trim() || "",
+    status: raw.status === "PENDENTE" ? "PENDENTE" : "ATIVO",
+    rules,
+  };
+}
+
+function resolveRuleScope(
+  rule: HelperRuleDto,
+  scopes: TargetScopeOption[],
+): { isGlobal: boolean; label: string } {
+  if (rule.targetUserId === null) {
+    return { isGlobal: true, label: GLOBAL_SCOPE_OPTION.shortLabel };
+  }
+
+  const matchedScope = scopes.find(
+    (scope) => !scope.isGlobal && scope.id === rule.targetUserId,
+  );
+  const rawName = rule.targetUserName?.trim();
+  const rawDoc = rule.targetUserDocument?.trim();
+
+  if (rawName) {
+    if (rawDoc) {
+      if (rawDoc.includes("@")) {
+        return { isGlobal: false, label: `${rawName} — ${rawDoc}` };
+      }
+      const cleanDoc = rawDoc.replace(/[^a-zA-Z0-9]/g, "");
+      if (cleanDoc.length === 14) {
+        return {
+          isGlobal: false,
+          label: `${rawName} — CNPJ ${formatCnpj(rawDoc)}`,
+        };
+      }
+      return { isGlobal: false, label: `${rawName} — ${rawDoc}` };
+    }
+
+    if (matchedScope) {
+      return { isGlobal: false, label: matchedScope.shortLabel };
+    }
+
+    return { isGlobal: false, label: rawName };
+  }
+
+  if (matchedScope) {
+    return { isGlobal: false, label: matchedScope.shortLabel };
+  }
+
+  return { isGlobal: false, label: "Cliente específico" };
+}
+
+function mapAdminUsersToScopes(users: AdminUserScopeDto[]): TargetScopeOption[] {
+  const byId = new Map<string, TargetScopeOption>();
+
+  for (const user of users) {
+    if (!user.id) continue;
+
+    const statusToken = (user.status ?? "").trim().toUpperCase();
+    if (statusToken === "EXCLUIDO") continue;
+
+    const rawRole = (user.tipo_perfil ?? user.accountType ?? "")
+      .trim()
+      .toUpperCase();
+    if (!ALLOWED_SCOPE_ROLES.has(rawRole)) continue;
+
+    const isCompany =
+      rawRole === "EMPRESA" ||
+      rawRole === "PESSOA_JURIDICA" ||
+      Boolean(user.cnpj && user.cnpj.trim().length > 0);
+    const displayName = (user.name ?? user.nome_ou_razao ?? "").trim();
+    const label = formatClientScopeLabel(displayName, {
+      isCompany,
+      cnpj: user.cnpj,
+      email: user.email,
+    });
+
+    byId.set(user.id, {
+      id: user.id,
+      label,
+      shortLabel: label,
+      isGlobal: false,
+    });
+  }
+
+  const clientScopes = Array.from(byId.values()).sort((a, b) =>
+    a.label.localeCompare(b.label, "pt-BR"),
+  );
+
+  return [GLOBAL_SCOPE_OPTION, ...clientScopes];
+}
 
 function TrashIcon() {
   return (
@@ -167,79 +298,45 @@ function TrashIcon() {
 }
 
 /**
- * Painel visual de gerenciamento de ajudantes e permissões granulares do Administrador.
- * Utiliza apenas estado local em memória (dados mockados) para validação de UI/UX.
+ * Painel de gerenciamento de ajudantes e permissões granulares do Administrador.
  */
 export default function AdminHelpersPanel() {
-  const [helpers, setHelpers] = useState<AdminHelper[]>(INITIAL_HELPERS);
-  const [selectedHelperId, setSelectedHelperId] = useState<string | null>(
-    INITIAL_HELPERS[0]?.id ?? null,
-  );
+  const [helpers, setHelpers] = useState<AdminHelperDto[]>([]);
+  const [loadingHelpers, setLoadingHelpers] = useState(true);
+  const [loadHelpersError, setLoadHelpersError] = useState<string | null>(null);
+  const [selectedHelperId, setSelectedHelperId] = useState<string | null>(null);
+
+  const [targetScopes, setTargetScopes] = useState<TargetScopeOption[]>([
+    GLOBAL_SCOPE_OPTION,
+  ]);
+  const [loadingScopes, setLoadingScopes] = useState(true);
+  const [scopesError, setScopesError] = useState<string | null>(null);
+
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
-  const [selectedScopeId, setSelectedScopeId] = useState(
-    TARGET_SCOPE_OPTIONS[0].id,
+  const [invitingHelper, setInvitingHelper] = useState(false);
+
+  const [helperPendingRemoval, setHelperPendingRemoval] =
+    useState<AdminHelperDto | null>(null);
+  const [removingHelperId, setRemovingHelperId] = useState<string | null>(null);
+  const [removeDialogError, setRemoveDialogError] = useState<string | null>(
+    null,
   );
+
+  const [selectedScopeId, setSelectedScopeId] = useState(GLOBAL_SCOPE_ID);
   const [selectedPermissions, setSelectedPermissions] = useState<
     PermissionKey[]
   >([]);
+  const [savingRule, setSavingRule] = useState(false);
+  const [removingRuleId, setRemovingRuleId] = useState<string | null>(null);
+
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
-  const [savingPermissions, setSavingPermissions] = useState(false);
+
   const feedbackTimerRef = useRef<number | null>(null);
+  const confirmDialogRef = useRef<HTMLDialogElement>(null);
+  const helpersAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadHelpers() {
-      const response = await apiRequest<BackendHelperPermissionsRow[]>(
-        "/api/admin/helpers/permissions",
-      );
-      if (!active || !response.ok || response.data.length === 0) return;
-
-      const mapped: AdminHelper[] = response.data.map((row) => {
-        const permKeys = permissionsObjToKeys(row.permissions);
-        return {
-          id: row.id,
-          name: row.name,
-          email: row.email,
-          status:
-            row.status === "PENDENTE" || row.status === "AFASTADO"
-              ? row.status
-              : "ATIVO",
-          rules:
-            permKeys.length > 0
-              ? [
-                  {
-                    id: `rule-${row.id}-global`,
-                    scopeId: "global",
-                    scopeLabel: "Global",
-                    isGlobal: true,
-                    permissions: permKeys,
-                  },
-                ]
-              : [],
-        };
-      });
-
-      setHelpers(mapped);
-      setSelectedHelperId((current) =>
-        current && mapped.some((item) => item.id === current)
-          ? current
-          : (mapped[0]?.id ?? null),
-      );
-    }
-
-    void loadHelpers();
-
-    return () => {
-      active = false;
-      if (feedbackTimerRef.current !== null) {
-        window.clearTimeout(feedbackTimerRef.current);
-      }
-    };
-  }, []);
-
-  function showFeedback(message: string, isError = false) {
+  const showFeedback = useCallback((message: string, isError = false) => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
     }
@@ -248,13 +345,174 @@ export default function AdminHelpersPanel() {
       setFeedback(null);
       feedbackTimerRef.current = null;
     }, 4500);
-  }
+  }, []);
+
+  const fetchHelpers = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      helpersAbortRef.current?.abort();
+      const controller = new AbortController();
+      helpersAbortRef.current = controller;
+
+      if (!silent) {
+        setLoadingHelpers(true);
+        setLoadHelpersError(null);
+      }
+
+      try {
+        const response = await apiRequest<AdminHelperDto[]>(
+          "/api/admin/helpers/permissions",
+          { signal: controller.signal },
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (!response.ok) {
+          if (!silent) {
+            setLoadHelpersError(
+              response.message ??
+                "Não foi possível carregar os ajudantes cadastrados.",
+            );
+          }
+          return;
+        }
+
+        const mapped = (Array.isArray(response.data) ? response.data : []).map(
+          normalizeHelperDto,
+        );
+
+        setHelpers(mapped);
+        setSelectedHelperId((current) => {
+          if (current && mapped.some((item) => item.id === current)) {
+            return current;
+          }
+          return !silent ? (mapped[0]?.id ?? null) : null;
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        if (!silent) {
+          setLoadHelpersError(
+            err instanceof Error
+              ? err.message
+              : "Não foi possível carregar os ajudantes cadastrados.",
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted && !silent) {
+          setLoadingHelpers(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const fetchTargetScopes = useCallback(async (signal?: AbortSignal) => {
+    setLoadingScopes(true);
+    setScopesError(null);
+
+    try {
+      const collectedUsers: AdminUserScopeDto[] = [];
+      let page = 1;
+      let totalPages = 1;
+      const maxPages = 20;
+
+      while (page <= totalPages && page <= maxPages) {
+        const response = await apiRequest<AdminUserScopeDto[]>(
+          `/api/admin/users?page=${page}&limit=50`,
+          { signal },
+        );
+
+        if (signal?.aborted) return;
+
+        if (!response.ok) {
+          setScopesError(
+            response.message ??
+              "Não foi possível carregar a lista de clientes para escopo.",
+          );
+          setTargetScopes([GLOBAL_SCOPE_OPTION]);
+          return;
+        }
+
+        if (Array.isArray(response.data)) {
+          collectedUsers.push(...response.data);
+        }
+
+        const pagination = response.pagination as
+          | AdminUsersPaginationDto
+          | undefined;
+        totalPages =
+          typeof pagination?.totalPages === "number" &&
+          pagination.totalPages >= 1
+            ? pagination.totalPages
+            : 1;
+        page += 1;
+      }
+
+      if (signal?.aborted) return;
+      setTargetScopes(mapAdminUsersToScopes(collectedUsers));
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      setScopesError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível carregar a lista de clientes para escopo.",
+      );
+      setTargetScopes([GLOBAL_SCOPE_OPTION]);
+    } finally {
+      if (!signal?.aborted) {
+        setLoadingScopes(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const scopesController = new AbortController();
+    void fetchHelpers();
+    void fetchTargetScopes(scopesController.signal);
+
+    return () => {
+      helpersAbortRef.current?.abort();
+      scopesController.abort();
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, [fetchHelpers, fetchTargetScopes]);
+
+  useEffect(() => {
+    if (!helperPendingRemoval) return;
+    const dialog = confirmDialogRef.current;
+    if (!dialog) return;
+
+    const previouslyFocused = document.activeElement;
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    return () => {
+      if (dialog.open) {
+        dialog.close();
+      }
+      if (
+        previouslyFocused instanceof HTMLElement &&
+        previouslyFocused.isConnected
+      ) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [helperPendingRemoval]);
 
   const selectedHelper =
     helpers.find((item) => item.id === selectedHelperId) ?? null;
 
-  function handleInviteHelper(event: FormEvent<HTMLFormElement>) {
+  async function handleInviteHelper(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (invitingHelper) return;
+
     const trimmedName = inviteName.trim();
     const trimmedEmail = inviteEmail.trim().toLowerCase();
 
@@ -276,34 +534,119 @@ export default function AdminHelpersPanel() {
       return;
     }
 
-    const newHelper: AdminHelper = {
-      id: `helper-${crypto.randomUUID()}`,
-      name: trimmedName,
-      email: trimmedEmail,
-      status: "PENDENTE",
-      rules: [],
-    };
+    setInvitingHelper(true);
+    try {
+      const payload: CreateHelperRequest = {
+        name: trimmedName,
+        email: trimmedEmail,
+      };
+      const response = await apiRequest<AdminHelperDto>("/api/admin/helpers", {
+        method: "POST",
+        body: payload,
+      });
 
-    setHelpers((previous) => [...previous, newHelper]);
-    setSelectedHelperId(newHelper.id);
-    setInviteName("");
-    setInviteEmail("");
-    setSelectedPermissions([]);
-    showFeedback(
-      "Ajudante adicionado com sucesso. O acesso será efetivado após a confirmação do convite.",
-    );
+      if (!response.ok) {
+        showFeedback(
+          response.message ?? "Não foi possível adicionar o ajudante.",
+          true,
+        );
+        return;
+      }
+
+      const createdHelper = normalizeHelperDto({
+        ...response.data,
+        status: response.data.status ?? "PENDENTE",
+      });
+
+      setHelpers((previous) =>
+        previous.some((item) => item.id === createdHelper.id)
+          ? previous.map((item) =>
+              item.id === createdHelper.id ? createdHelper : item,
+            )
+          : [createdHelper, ...previous],
+      );
+      setSelectedHelperId(createdHelper.id);
+      setSelectedScopeId(GLOBAL_SCOPE_ID);
+      setSelectedPermissions([]);
+      setInviteName("");
+      setInviteEmail("");
+      showFeedback(
+        "Ajudante adicionado com sucesso. O acesso será efetivado após a confirmação do convite.",
+      );
+    } catch (err) {
+      showFeedback(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível adicionar o ajudante.",
+        true,
+      );
+    } finally {
+      setInvitingHelper(false);
+    }
   }
 
-  function handleRemoveHelper(helper: AdminHelper) {
-    const remaining = helpers.filter((item) => item.id !== helper.id);
-    setHelpers(remaining);
+  function handleSelectHelper(helper: AdminHelperDto) {
+    setSelectedHelperId(helper.id);
+    setSelectedScopeId(GLOBAL_SCOPE_ID);
+    setSelectedPermissions([]);
+    void fetchHelpers({ silent: true });
+  }
 
-    if (selectedHelperId === helper.id) {
-      setSelectedHelperId(remaining[0]?.id ?? null);
-      setSelectedPermissions([]);
+  function handleRequestRemoveHelper(helper: AdminHelperDto) {
+    if (removingHelperId !== null) return;
+    setRemoveDialogError(null);
+    setHelperPendingRemoval(helper);
+  }
+
+  function closeRemoveDialog() {
+    if (removingHelperId !== null) return;
+    setHelperPendingRemoval(null);
+    setRemoveDialogError(null);
+  }
+
+  async function handleConfirmRemoveHelper() {
+    if (!helperPendingRemoval || removingHelperId !== null) return;
+
+    const target = helperPendingRemoval;
+    setRemovingHelperId(target.id);
+    setRemoveDialogError(null);
+
+    try {
+      const response = await apiRequest<DeleteHelperResponse>(
+        `/api/admin/helpers/${encodeURIComponent(target.id)}`,
+        {
+          method: "DELETE",
+        },
+      );
+
+      if (!response.ok) {
+        setRemoveDialogError(
+          response.message ?? "Não foi possível remover o ajudante.",
+        );
+        return;
+      }
+
+      setHelpers((previous) =>
+        previous.filter((item) => item.id !== target.id),
+      );
+
+      if (selectedHelperId === target.id) {
+        setSelectedHelperId(null);
+        setSelectedPermissions([]);
+        setSelectedScopeId(GLOBAL_SCOPE_ID);
+      }
+
+      setHelperPendingRemoval(null);
+      showFeedback(`Ajudante "${target.name}" removido com sucesso.`);
+    } catch (err) {
+      setRemoveDialogError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível remover o ajudante.",
+      );
+    } finally {
+      setRemovingHelperId(null);
     }
-
-    showFeedback(`Ajudante "${helper.name}" removido com sucesso.`);
   }
 
   function togglePermission(key: PermissionKey) {
@@ -314,54 +657,9 @@ export default function AdminHelpersPanel() {
     );
   }
 
-  async function persistHelperPermissions(
-    helperId: string,
-    rules: HelperPermissionRule[],
-    previousHelpers: AdminHelper[],
-    successMessage: string,
-  ) {
-    if (!UUID_REGEX.test(helperId)) {
-      showFeedback(successMessage);
-      return;
-    }
-
-    setSavingPermissions(true);
-    try {
-      const payload = rulesToPermissionsObj(rules);
-      const response = await apiRequest<HelperPermissions>(
-        `/api/admin/helpers/${encodeURIComponent(helperId)}/permissions`,
-        {
-          method: "PUT",
-          body: payload,
-        },
-      );
-
-      if (!response.ok) {
-        setHelpers(previousHelpers);
-        showFeedback(
-          response.message ?? "Não foi possível salvar as permissões.",
-          true,
-        );
-        return;
-      }
-
-      showFeedback(successMessage);
-    } catch (err) {
-      setHelpers(previousHelpers);
-      showFeedback(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível salvar as permissões.",
-        true,
-      );
-    } finally {
-      setSavingPermissions(false);
-    }
-  }
-
-  function handleAddRule(event: FormEvent<HTMLFormElement>) {
+  async function handleAddRule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedHelper || savingPermissions) return;
+    if (!selectedHelper || savingRule || removingRuleId !== null) return;
 
     if (selectedPermissions.length === 0) {
       showFeedback(
@@ -371,84 +669,110 @@ export default function AdminHelpersPanel() {
       return;
     }
 
-    const scope =
-      TARGET_SCOPE_OPTIONS.find((item) => item.id === selectedScopeId) ??
-      TARGET_SCOPE_OPTIONS[0];
-    const hasExistingScopeRule = selectedHelper.rules.some(
-      (rule) => rule.scopeId === scope.id,
+    const targetUserId =
+      selectedScopeId === GLOBAL_SCOPE_ID ? null : selectedScopeId;
+    const hadScopeRule = selectedHelper.rules.some(
+      (rule) => rule.targetUserId === targetUserId,
     );
+    const payload: CreateHelperRuleRequest = {
+      targetUserId,
+      permissions: keysToPermissionsObj(selectedPermissions),
+    };
 
-    const previousHelpers = helpers;
-    let updatedRules: HelperPermissionRule[] = [];
+    setSavingRule(true);
+    try {
+      const response = await apiRequest<HelperRuleDto[]>(
+        `/api/admin/helpers/${encodeURIComponent(selectedHelper.id)}/rules`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      );
 
-    const nextHelpers = helpers.map((helper) => {
-      if (helper.id !== selectedHelper.id) return helper;
-
-      if (hasExistingScopeRule) {
-        updatedRules = helper.rules.map((rule) => {
-          if (rule.scopeId !== scope.id) return rule;
-          const merged = PERMISSION_OPTIONS.map((opt) => opt.key).filter(
-            (key) =>
-              rule.permissions.includes(key) ||
-              selectedPermissions.includes(key),
-          );
-          return { ...rule, permissions: merged };
-        });
-        return { ...helper, rules: updatedRules };
+      if (!response.ok) {
+        showFeedback(
+          response.message ?? "Não foi possível salvar a regra de permissão.",
+          true,
+        );
+        return;
       }
 
-      const orderedPermissions = PERMISSION_OPTIONS.map(
-        (opt) => opt.key,
-      ).filter((key) => selectedPermissions.includes(key));
+      const updatedRules = (
+        Array.isArray(response.data) ? response.data : []
+      ).map((rule) => ({
+        id: rule.id,
+        targetUserId: rule.targetUserId ?? null,
+        targetUserName: rule.targetUserName ?? null,
+        targetUserDocument: rule.targetUserDocument ?? null,
+        permissions: normalizePermissions(rule.permissions),
+      }));
 
-      const newRule: HelperPermissionRule = {
-        id: `rule-${crypto.randomUUID()}`,
-        scopeId: scope.id,
-        scopeLabel: scope.shortLabel,
-        isGlobal: scope.isGlobal,
-        permissions: orderedPermissions,
-      };
-
-      updatedRules = [...helper.rules, newRule];
-      return {
-        ...helper,
-        rules: updatedRules,
-      };
-    });
-
-    setHelpers(nextHelpers);
-    setSelectedPermissions([]);
-    void persistHelperPermissions(
-      selectedHelper.id,
-      updatedRules,
-      previousHelpers,
-      hasExistingScopeRule
-        ? "Permissão atualizada com sucesso para o escopo selecionado."
-        : "Permissão adicionada com sucesso.",
-    );
+      setHelpers((previous) =>
+        previous.map((helper) =>
+          helper.id === selectedHelper.id
+            ? { ...helper, rules: updatedRules }
+            : helper,
+        ),
+      );
+      setSelectedPermissions([]);
+      showFeedback(
+        hadScopeRule
+          ? "Permissão atualizada com sucesso para o escopo selecionado."
+          : "Permissão adicionada com sucesso.",
+      );
+    } catch (err) {
+      showFeedback(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível salvar a regra de permissão.",
+        true,
+      );
+    } finally {
+      setSavingRule(false);
+    }
   }
 
-  function handleRemoveRule(helperId: string, ruleId: string) {
-    if (savingPermissions) return;
-    const previousHelpers = helpers;
-    let updatedRules: HelperPermissionRule[] = [];
+  async function handleRemoveRule(helperId: string, ruleId: string) {
+    if (removingRuleId !== null || savingRule) return;
 
-    const nextHelpers = helpers.map((helper) => {
-      if (helper.id !== helperId) return helper;
-      updatedRules = helper.rules.filter((rule) => rule.id !== ruleId);
-      return {
-        ...helper,
-        rules: updatedRules,
-      };
-    });
+    setRemovingRuleId(ruleId);
+    try {
+      const response = await apiRequest<DeleteHelperRuleResponse>(
+        `/api/admin/helpers/${encodeURIComponent(helperId)}/rules/${encodeURIComponent(ruleId)}`,
+        {
+          method: "DELETE",
+        },
+      );
 
-    setHelpers(nextHelpers);
-    void persistHelperPermissions(
-      helperId,
-      updatedRules,
-      previousHelpers,
-      "Regra de permissão removida com sucesso.",
-    );
+      if (!response.ok) {
+        showFeedback(
+          response.message ?? "Não foi possível remover a regra de permissão.",
+          true,
+        );
+        return;
+      }
+
+      setHelpers((previous) =>
+        previous.map((helper) =>
+          helper.id === helperId
+            ? {
+                ...helper,
+                rules: helper.rules.filter((rule) => rule.id !== ruleId),
+              }
+            : helper,
+        ),
+      );
+      showFeedback("Regra de permissão removida com sucesso.");
+    } catch (err) {
+      showFeedback(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível remover a regra de permissão.",
+        true,
+      );
+    } finally {
+      setRemovingRuleId(null);
+    }
   }
 
   return (
@@ -484,6 +808,7 @@ export default function AdminHelpersPanel() {
               autoComplete="off"
               placeholder="Ex: João Silva"
               maxLength={160}
+              disabled={invitingHelper}
               value={inviteName}
               onChange={(event) => setInviteName(event.target.value)}
             />
@@ -497,6 +822,7 @@ export default function AdminHelpersPanel() {
               autoComplete="off"
               placeholder="ajudante@empresa.com"
               maxLength={254}
+              disabled={invitingHelper}
               value={inviteEmail}
               onChange={(event) => setInviteEmail(event.target.value)}
             />
@@ -504,12 +830,30 @@ export default function AdminHelpersPanel() {
           <button
             className="profile-primary-button profile-helpers-invite-submit"
             type="submit"
+            disabled={invitingHelper}
           >
-            Adicionar ajudante
+            {invitingHelper ? "Adicionando…" : "Adicionar ajudante"}
           </button>
         </form>
 
-        {helpers.length === 0 ? (
+        {loadingHelpers ? (
+          <p className="profile-empty-members" role="status">
+            Carregando ajudantes…
+          </p>
+        ) : loadHelpersError ? (
+          <div className="profile-helpers-load-error">
+            <p className="profile-feedback profile-feedback--error" role="alert">
+              {loadHelpersError}
+            </p>
+            <button
+              type="button"
+              className="profile-text-button"
+              onClick={() => void fetchHelpers()}
+            >
+              Tentar novamente
+            </button>
+          </div>
+        ) : helpers.length === 0 ? (
           <p className="profile-empty-members">
             Nenhum ajudante cadastrado no momento. Use o formulário acima para
             convidar o primeiro ajudante.
@@ -518,6 +862,7 @@ export default function AdminHelpersPanel() {
           <ul className="profile-members-list profile-helpers-list">
             {helpers.map((helper) => {
               const isSelected = helper.id === selectedHelperId;
+              const isRemoving = removingHelperId === helper.id;
               const initial = helper.name.trim().charAt(0).toUpperCase() || "A";
 
               return (
@@ -544,10 +889,8 @@ export default function AdminHelpersPanel() {
                       type="button"
                       className={`profile-helper-select-btn${isSelected ? " profile-helper-select-btn--active" : ""}`}
                       aria-pressed={isSelected}
-                      onClick={() => {
-                        setSelectedHelperId(helper.id);
-                        setSelectedPermissions([]);
-                      }}
+                      disabled={isRemoving}
+                      onClick={() => handleSelectHelper(helper)}
                     >
                       Permissões
                     </button>
@@ -556,7 +899,8 @@ export default function AdminHelpersPanel() {
                       className="profile-icon-button profile-helper-remove-icon"
                       aria-label={`Remover ajudante ${helper.name}`}
                       title="Remover ajudante"
-                      onClick={() => handleRemoveHelper(helper)}
+                      disabled={isRemoving || removingHelperId !== null}
+                      onClick={() => handleRequestRemoveHelper(helper)}
                     >
                       <TrashIcon />
                     </button>
@@ -611,17 +955,34 @@ export default function AdminHelpersPanel() {
                 <select
                   id="helper-scope-select"
                   value={selectedScopeId}
+                  disabled={savingRule || loadingScopes}
                   onChange={(event) => setSelectedScopeId(event.target.value)}
                 >
-                  {TARGET_SCOPE_OPTIONS.map((scope) => (
+                  {targetScopes.map((scope) => (
                     <option key={scope.id} value={scope.id}>
                       {scope.label}
                     </option>
                   ))}
                 </select>
+                {loadingScopes && (
+                  <span className="profile-helpers-scope-note" role="status">
+                    Carregando lista de clientes…
+                  </span>
+                )}
+                {!loadingScopes && scopesError && (
+                  <span
+                    className="profile-helpers-scope-note profile-feedback--error"
+                    role="alert"
+                  >
+                    {scopesError}
+                  </span>
+                )}
               </label>
 
-              <fieldset className="profile-helpers-fieldset">
+              <fieldset
+                className="profile-helpers-fieldset"
+                disabled={savingRule}
+              >
                 <legend>Conteúdos permitidos:</legend>
                 <div className="profile-helpers-checkboxes">
                   {PERMISSION_OPTIONS.map((option) => (
@@ -629,6 +990,7 @@ export default function AdminHelpersPanel() {
                       <input
                         type="checkbox"
                         checked={selectedPermissions.includes(option.key)}
+                        disabled={savingRule}
                         onChange={() => togglePermission(option.key)}
                       />
                       <span>{option.label}</span>
@@ -637,8 +999,12 @@ export default function AdminHelpersPanel() {
                 </div>
               </fieldset>
 
-              <button className="profile-primary-button" type="submit">
-                Adicionar permissão
+              <button
+                className="profile-primary-button"
+                type="submit"
+                disabled={savingRule}
+              >
+                {savingRule ? "Salvando…" : "Adicionar permissão"}
               </button>
             </form>
 
@@ -657,39 +1023,116 @@ export default function AdminHelpersPanel() {
                 </p>
               ) : (
                 <ul className="profile-helpers-rules-list">
-                  {selectedHelper.rules.map((rule) => (
-                    <li key={rule.id} className="profile-helper-rule-card">
-                      <div className="profile-helper-rule-header">
-                        <span
-                          className={`profile-scope-badge ${rule.isGlobal ? "profile-scope-badge--global" : "profile-scope-badge--client"}`}
-                        >
-                          {rule.scopeLabel}
-                        </span>
-                        <button
-                          type="button"
-                          className="profile-remove-button profile-helper-rule-remove"
-                          onClick={() =>
-                            handleRemoveRule(selectedHelper.id, rule.id)
-                          }
-                        >
-                          Remover
-                        </button>
-                      </div>
-                      <div className="profile-rule-tags">
-                        {rule.permissions.map((permKey) => (
-                          <span key={permKey} className="profile-rule-tag">
-                            {PERMISSION_LABELS[permKey]}
+                  {selectedHelper.rules.map((rule) => {
+                    const scope = resolveRuleScope(rule, targetScopes);
+                    const permKeys = permissionsObjToKeys(rule.permissions);
+                    const isRemovingThisRule = removingRuleId === rule.id;
+
+                    return (
+                      <li key={rule.id} className="profile-helper-rule-card">
+                        <div className="profile-helper-rule-header">
+                          <span
+                            className={`profile-scope-badge ${scope.isGlobal ? "profile-scope-badge--global" : "profile-scope-badge--client"}`}
+                          >
+                            {scope.label}
                           </span>
-                        ))}
-                      </div>
-                    </li>
-                  ))}
+                          <button
+                            type="button"
+                            className="profile-remove-button profile-helper-rule-remove"
+                            disabled={isRemovingThisRule || savingRule}
+                            onClick={() =>
+                              void handleRemoveRule(selectedHelper.id, rule.id)
+                            }
+                          >
+                            {isRemovingThisRule ? "Removendo…" : "Remover"}
+                          </button>
+                        </div>
+                        <div className="profile-rule-tags">
+                          {permKeys.map((permKey) => (
+                            <span key={permKey} className="profile-rule-tag">
+                              {PERMISSION_LABELS[permKey]}
+                            </span>
+                          ))}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
           </>
         )}
       </section>
+
+      {helperPendingRemoval && (
+        <dialog
+          ref={confirmDialogRef}
+          className="profile-dialog"
+          aria-labelledby="helper-remove-dialog-title"
+          aria-describedby="helper-remove-dialog-description"
+          onCancel={(event) => {
+            event.preventDefault();
+            closeRemoveDialog();
+          }}
+        >
+          <button
+            className="profile-dialog-close"
+            type="button"
+            aria-label="Fechar confirmação"
+            disabled={removingHelperId !== null}
+            onClick={closeRemoveDialog}
+          >
+            X
+          </button>
+          <h2 id="helper-remove-dialog-title" className="profile-sr-only">
+            Confirmar remoção de ajudante
+          </h2>
+          <div className="profile-identity">
+            <span className="profile-avatar">
+              <span aria-hidden="true">
+                {helperPendingRemoval.name.trim().charAt(0).toUpperCase() ||
+                  "A"}
+              </span>
+            </span>
+            <p>{helperPendingRemoval.name}</p>
+          </div>
+          <p
+            id="helper-remove-dialog-description"
+            className="profile-confirm-description"
+          >
+            Deseja realmente <span className="profile-danger-text">remover</span>{" "}
+            o ajudante{" "}
+            <span className="profile-accent-text">
+              {helperPendingRemoval.name}
+            </span>{" "}
+            ({helperPendingRemoval.email})? Todas as regras de permissão
+            vinculadas também serão removidas.
+          </p>
+          {removeDialogError && (
+            <p className="profile-feedback profile-feedback--error" role="alert">
+              {removeDialogError}
+            </p>
+          )}
+          <div className="profile-helpers-dialog-actions">
+            <button
+              type="button"
+              className="profile-primary-button profile-danger-button"
+              disabled={removingHelperId !== null}
+              onClick={() => void handleConfirmRemoveHelper()}
+            >
+              {removingHelperId ? "REMOVENDO…" : "Confirmar remoção"}
+            </button>
+            <button
+              type="button"
+              className="profile-delete-cancel"
+              disabled={removingHelperId !== null}
+              onClick={closeRemoveDialog}
+            >
+              Cancelar
+            </button>
+          </div>
+        </dialog>
+      )}
     </div>
   );
 }

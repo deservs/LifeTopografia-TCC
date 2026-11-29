@@ -26,6 +26,8 @@ export interface ConversaRow {
   created_at: string;
 }
 
+export type RemetenteLado = "EQUIPE_LIFE" | "CLIENTE";
+
 export interface MensagemRow {
   id: string;
   conversa_id: string;
@@ -34,6 +36,8 @@ export interface MensagemRow {
   conteudo: string;
   lida: boolean;
   created_at: string;
+  remetente_nome?: string | null;
+  remetente_lado?: RemetenteLado;
 }
 
 export interface ArquivoChatRow {
@@ -106,7 +110,50 @@ async function getUserProfileStatus(userId: string): Promise<string | null> {
   return data?.status?.trim().toUpperCase() ?? null;
 }
 
-async function assertUserNotInactive(userId: string): Promise<void> {
+async function resolveClientOwnerId(
+  userId: string,
+  role: string,
+): Promise<string> {
+  if (role !== "MEMBRO_EMPRESA") {
+    return userId;
+  }
+
+  const { data: link, error: linkError } = await supabaseAdmin
+    .from("membros_empresa")
+    .select("empresa_id")
+    .eq("funcionario_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ empresa_id: string | null }>();
+
+  if (linkError) {
+    throw new Error(`Erro ao verificar vínculo da empresa: ${linkError.message}`);
+  }
+
+  if (!link?.empresa_id) {
+    throw new ChatDomainError(
+      "COMPANY_LINK_NOT_FOUND",
+      "Vínculo ativo com a empresa não encontrado.",
+      403,
+    );
+  }
+
+  const companyStatus = await getUserProfileStatus(link.empresa_id);
+  if (!companyStatus || companyStatus === "EXCLUIDO") {
+    throw new ChatDomainError(
+      "COMPANY_UNAVAILABLE",
+      "A empresa vinculada não está disponível.",
+      403,
+    );
+  }
+
+  return link.empresa_id;
+}
+
+async function assertUserNotInactive(
+  userId: string,
+  role?: string,
+): Promise<void> {
   const status = await getUserProfileStatus(userId);
   if (status === "INATIVO") {
     throw new ChatDomainError(
@@ -114,6 +161,18 @@ async function assertUserNotInactive(userId: string): Promise<void> {
       "Sua conta está temporariamente inativa.",
       403,
     );
+  }
+
+  if (role === "MEMBRO_EMPRESA") {
+    const ownerId = await resolveClientOwnerId(userId, role);
+    const ownerStatus = await getUserProfileStatus(ownerId);
+    if (ownerStatus === "INATIVO") {
+      throw new ChatDomainError(
+        "ACCOUNT_INACTIVE",
+        "A conta da empresa vinculada está temporariamente inativa.",
+        403,
+      );
+    }
   }
 }
 
@@ -144,12 +203,15 @@ async function assertChatAccess(
   }
 
   const isStaff = checkIsStaff(role);
-  if (!isStaff && chatData.remetente_id !== userId) {
-    throw new ChatDomainError(
-      "FORBIDDEN",
-      "Acesso negado: você não tem permissão para acessar esta conversa.",
-      403,
-    );
+  if (!isStaff) {
+    const ownerId = await resolveClientOwnerId(userId, role);
+    if (chatData.remetente_id !== ownerId) {
+      throw new ChatDomainError(
+        "FORBIDDEN",
+        "Acesso negado: você não tem permissão para acessar esta conversa.",
+        403,
+      );
+    }
   }
 
   return { conversa: chatData, isStaff };
@@ -224,16 +286,19 @@ export async function listConversations(
 ): Promise<{ isStaff: boolean; conversas: EnrichedConversa[] }> {
   const isStaff = checkIsStaff(role);
   if (!isStaff) {
+    const ownerId = await resolveClientOwnerId(userId, role);
     const userStatus = await getUserProfileStatus(userId);
-    if (userStatus !== "INATIVO") {
-      await getOrCreateClientConversation(userId);
+    const ownerStatus =
+      ownerId === userId ? userStatus : await getUserProfileStatus(ownerId);
+    if (userStatus !== "INATIVO" && ownerStatus !== "INATIVO") {
+      await getOrCreateClientConversation(ownerId);
     }
 
     const [conversasRes, unreadRes] = await Promise.all([
       supabaseAdmin
         .from("conversas")
         .select("id, remetente_id, destinatario_id, status_projeto, created_at")
-        .eq("remetente_id", userId)
+        .eq("remetente_id", ownerId)
         .order("created_at", { ascending: false })
         .returns<ConversaRow[]>(),
       supabaseAdmin
@@ -407,9 +472,60 @@ export async function getConversationMessages(
     throw new Error(`Erro ao buscar avaliação: ${avaliacaoRes.error.message}`);
   }
 
+  const rawMessages = mensagensRes.data ?? [];
+  const uniqueSenderIds = Array.from(
+    new Set(
+      rawMessages
+        .map((m) => m.remetente_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  interface SenderPerfilRow {
+    id: string;
+    nome_ou_razao: string | null;
+    tipo_perfil: string | null;
+  }
+
+  const sendersMap = new Map<string, SenderPerfilRow>();
+  if (uniqueSenderIds.length > 0) {
+    const { data: sendersData, error: sendersError } = await supabaseAdmin
+      .from("perfis")
+      .select("id, nome_ou_razao, tipo_perfil")
+      .in("id", uniqueSenderIds)
+      .returns<SenderPerfilRow[]>();
+
+    if (sendersError) {
+      throw new Error(
+        `Erro ao buscar remetentes das mensagens: ${sendersError.message}`,
+      );
+    }
+
+    for (const s of sendersData ?? []) {
+      sendersMap.set(s.id, s);
+    }
+  }
+
+  const enrichedMessages: MensagemRow[] = rawMessages.map((msg) => {
+    const sender = sendersMap.get(msg.remetente_id);
+    const remetenteLado: RemetenteLado = sender?.tipo_perfil
+      ? checkIsStaff(sender.tipo_perfil)
+        ? "EQUIPE_LIFE"
+        : "CLIENTE"
+      : msg.remetente_id === conversa.remetente_id
+        ? "CLIENTE"
+        : "EQUIPE_LIFE";
+
+    return {
+      ...msg,
+      remetente_nome: sender?.nome_ou_razao?.trim() || null,
+      remetente_lado: remetenteLado,
+    };
+  });
+
   return {
     conversa,
-    mensagens: mensagensRes.data ?? [],
+    mensagens: enrichedMessages,
     arquivos: arquivosRes.data ?? [],
     avaliacao: avaliacaoRes.data ?? null,
   };
@@ -421,7 +537,7 @@ export async function sendTextMessage(
   conversaId: string,
   texto: string,
 ): Promise<MensagemRow> {
-  await assertUserNotInactive(userId);
+  await assertUserNotInactive(userId, role);
   const { conversa } = await assertChatAccess(userId, role, conversaId);
 
   if (isConversationClosed(conversa.status_projeto)) {
@@ -534,7 +650,7 @@ export async function respondBudgetProposal(
   mensagemId: string,
   decision: "ACEITA" | "REJEITADA",
 ): Promise<{ proposal: MensagemRow; confirmationMessage: MensagemRow }> {
-  await assertUserNotInactive(userId);
+  await assertUserNotInactive(userId, role);
 
   const { data: msg, error: fetchError } = await supabaseAdmin
     .from("mensagens")
@@ -793,7 +909,7 @@ export async function requestChatUploadUrl(
     nome_arquivo: string;
   },
 ) {
-  await assertUserNotInactive(userId);
+  await assertUserNotInactive(userId, role);
   const { conversa } = await assertChatAccess(userId, role, conversaId);
   const safeName = input.nome_arquivo.replace(/[^a-zA-Z0-9._-]/g, "_");
   if (isConversationClosed(conversa.status_projeto)) {
@@ -836,7 +952,7 @@ export async function confirmChatUpload(
     objectKey: string;
   },
 ) {
-  await assertUserNotInactive(userId);
+  await assertUserNotInactive(userId, role);
   const { conversa } = await assertChatAccess(userId, role, conversaId);
   if (isConversationClosed(conversa.status_projeto)) {
     throw new ChatDomainError(

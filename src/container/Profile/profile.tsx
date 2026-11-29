@@ -585,6 +585,7 @@ export default function Profile({
   const company = !!profile && isCompanyRole(profile.role);
   const isAdmin = !!profile && profile.role.toUpperCase() === "ADMIN";
   const isAuxiliar = !!profile && profile.role.toUpperCase() === "AUXILIAR";
+  const isMember = !!profile && profile.role.toUpperCase() === "MEMBRO_EMPRESA";
   const canManageFaq =
     isAdmin ||
     (isAuxiliar && Boolean(profile?.helperPermissions?.criar_editar_faq));
@@ -721,9 +722,11 @@ export default function Profile({
                         ? "Administrador"
                         : isAuxiliar
                           ? "Auxiliar"
-                          : company
-                            ? "Empresa"
-                            : "Pessoa Física"}
+                          : isMember
+                            ? "Membro da Empresa"
+                            : company
+                              ? "Empresa"
+                              : "Pessoa Física"}
                     </p>
                   </div>
                   <div className="profile-fields-grid">
