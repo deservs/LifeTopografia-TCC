@@ -20,7 +20,7 @@ type UrlFileGeneratorResult =
       error: string
     }
 
-const s3Client = new S3Client({
+export const s3Client = new S3Client({
   region: env.AWS_REGION || 'auto',
   endpoint: env.AWS_S3_ENDPOINT,
   credentials: {
@@ -46,6 +46,7 @@ export async function UrlFileGenerator(
   userId: string,
   mimeType: MimeTypes,
   fileSize: number,
+  service: 'profile' | 'service',
 ): Promise<UrlFileGeneratorResult> {
   let prefixType: string | null = null
   const fileExtension = MIME_TO_EXT[mimeType]
@@ -81,7 +82,7 @@ export async function UrlFileGenerator(
     }
     prefixType = 'pdf'
   }
-  const key = `users/${userId}/${prefixType}-${Date.now()}.${fileExtension}`
+  const key = `users/${userId}/${service}-${prefixType}-${Date.now()}.${fileExtension}`
   const command = new PutObjectCommand({
     Bucket: env.AWS_S3_BUCKET_NAME,
     Key: key,

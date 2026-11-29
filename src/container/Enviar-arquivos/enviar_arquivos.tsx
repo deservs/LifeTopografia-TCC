@@ -2,10 +2,17 @@ import {
   useState,
   useTransition,
   useEffect,
+  useRef,
   type ChangeEvent,
   type DragEvent,
 } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useOcrPipeline from "../../hook/useOcrPipeline";
+import DxfViewer from "../../components/DxfViewer/DxfViewer";
+import {
+  getFileDownloadUrlApi,
+  uploadChatFile3Step,
+} from "../Chat/chat.service";
 import {
   extrairInformacoes,
   separarTerrenos,
@@ -17,8 +24,8 @@ import {
   type ResultadoValidacao,
 } from "../../utils/pdfConversor/validarGeometria";
 import {
-  gerarDXF,
-  gerarDXFMultiplosTerrenos,
+  gerarDXFString,
+  gerarDXFStringMultiplosTerrenos,
   type OpcoesGeracaoDXF,
   type ResultadoGeracaoDXF,
 } from "../../utils/pdfConversor/drawDXF";
@@ -27,9 +34,69 @@ import {
   type PageRange,
 } from "../../utils/pdfConversor/pdfConvert";
 
+interface ChatNavigationState {
+  fromChatArquivoId?: string;
+  conversaId?: string;
+  fileName?: string;
+}
+
+interface PendingDxfPreview {
+  dxfContent: string;
+  fileName: string;
+  aproximado: boolean;
+  avisos: string[];
+  label: string;
+}
+
+function triggerLocalDxfDownload(content: string, fileName: string) {
+  const blob = new Blob([content], { type: "application/dxf" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function EnviarArquivos() {
   const ocrPipeline = useOcrPipeline();
   const [, startTransition] = useTransition();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const navState = (location.state as ChatNavigationState | null) ?? null;
+  const initialChatArquivoId =
+    navState?.fromChatArquivoId || searchParams.get("chatArquivoId") || null;
+  const initialConversaId =
+    navState?.conversaId || searchParams.get("conversaId") || null;
+  const initialChatFileName = navState?.fileName || null;
+
+  const [chatConversaId] = useState<string | null>(initialConversaId);
+  const [carregandoDoChat, setCarregandoDoChat] = useState<boolean>(
+    Boolean(initialChatArquivoId),
+  );
+  const [erroCargaChat, setErroCargaChat] = useState<string | null>(null);
+  const pendingChatFileRef = useRef<{
+    id: string;
+    fileName: string | null;
+  } | null>(
+    initialChatArquivoId
+      ? { id: initialChatArquivoId, fileName: initialChatFileName }
+      : null,
+  );
+  const previewSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const [pendingDxfPreview, setPendingDxfPreview] =
+    useState<PendingDxfPreview | null>(null);
+  const [gerandoPreviewDxf, setGerandoPreviewDxf] = useState(false);
+  const [enviandoDxfChat, setEnviandoDxfChat] = useState(false);
+  const [dxfEnviadoChat, setDxfEnviadoChat] = useState<{
+    fileName: string;
+  } | null>(null);
+  const [erroEnvioDxf, setErroEnvioDxf] = useState<string | null>(null);
 
   // Estados do arquivo
   const [arquivoFile, setArquivoFile] = useState<File | null>(null);
@@ -110,6 +177,9 @@ export default function EnviarArquivos() {
     setTerrenos([]);
     setValidacoes({});
     setResultadoDxf(null);
+    setPendingDxfPreview(null);
+    setDxfEnviadoChat(null);
+    setErroEnvioDxf(null);
     setDivergenciaDetectada(false);
     ocrPipeline.limpar();
 
@@ -127,6 +197,7 @@ export default function EnviarArquivos() {
   };
 
   const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setErroCargaChat(null);
     const file = event.target.files?.[0];
     if (file) void handleSelecionarArquivo(file);
   };
@@ -134,9 +205,81 @@ export default function EnviarArquivos() {
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
+    setErroCargaChat(null);
     const file = e.dataTransfer.files?.[0];
     if (file) void handleSelecionarArquivo(file);
   };
+
+  // Carrega automaticamente PDF vindo do atendimento do chat
+  useEffect(() => {
+    const target = pendingChatFileRef.current;
+    if (!target) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    async function loadFromChat() {
+      if (!target) return;
+      setCarregandoDoChat(true);
+      setErroCargaChat(null);
+
+      try {
+        const { downloadUrl, nomeArquivo } = await getFileDownloadUrlApi(
+          target.id,
+        );
+        if (cancelled) return;
+
+        const pdfResponse = await fetch(downloadUrl, {
+          signal: controller.signal,
+        });
+        if (!pdfResponse.ok) {
+          throw new Error(
+            "Não foi possível baixar o arquivo PDF do atendimento.",
+          );
+        }
+
+        const blob = await pdfResponse.blob();
+        if (cancelled) return;
+
+        const resolvedName =
+          target.fileName || nomeArquivo || "matricula.pdf";
+        const pdfFile = new File([blob], resolvedName, {
+          type: "application/pdf",
+        });
+
+        await handleSelecionarArquivo(pdfFile);
+        if (cancelled) return;
+
+        pendingChatFileRef.current = null;
+        setCarregandoDoChat(false);
+        navigate(location.pathname, { replace: true, state: null });
+      } catch (err) {
+        if (
+          cancelled ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        pendingChatFileRef.current = null;
+        setErroCargaChat(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível carregar o PDF do atendimento.",
+        );
+        setCarregandoDoChat(false);
+        setEtapa("upload");
+        navigate(location.pathname, { replace: true, state: null });
+      }
+    }
+
+    void loadFromChat();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Gerenciamento dos intervalos de páginas
   const adicionarIntervalo = () => {
@@ -183,6 +326,10 @@ export default function EnviarArquivos() {
     const expectedLotsCount =
       modoTerrenos === "um" ? 1 : Math.max(2, qtdTerrenosInformada);
     setExpectedLotsCountFinal(expectedLotsCount);
+    setPendingDxfPreview(null);
+    setDxfEnviadoChat(null);
+    setErroEnvioDxf(null);
+    setResultadoDxf(null);
 
     try {
       const textoCompleto = await ocrPipeline.executarTarefa(arquivoFile, {
@@ -235,35 +382,185 @@ export default function EnviarArquivos() {
       [id]: novaValidacao,
     }));
     setResultadoDxf(null);
+    setPendingDxfPreview(null);
+    setDxfEnviadoChat(null);
+    setErroEnvioDxf(null);
   };
 
-  // GERAÇÃO DE DXF
+  // GERAÇÃO DE DXF (Etapa 1: apenas gera preview em tela sem download nem upload automático)
   const handleDownloadDxfIndividual = async (terreno: TerrenoExtraido) => {
     const val = validacoes[terreno.id];
-    if (!val || !val.resumo.permiteGeracaoDXF) return;
+    if (!val || !val.resumo.permiteGeracaoDXF || gerandoPreviewDxf) return;
 
-    const nomeBase = arquivoNome.replace(/\.pdf$/i, "");
-    const res = await gerarDXF(terreno.resultado, val, {
-      ...opcoesDxf,
-      nomeArquivo: `${nomeBase}_${terreno.id}.dxf`,
-    });
-    setResultadoDxf(res);
+    setGerandoPreviewDxf(true);
+    setErroEnvioDxf(null);
+    setDxfEnviadoChat(null);
+    setResultadoDxf(null);
+
+    try {
+      const nomeBase =
+        arquivoNome.replace(/\.pdf$/i, "").trim() || "matricula";
+      const fileName = `${nomeBase}_${terreno.id}.dxf`;
+      const { stringDxf, avisos } = await gerarDXFString(
+        terreno.resultado,
+        val,
+        {
+          ...opcoesDxf,
+          nomeArquivo: fileName,
+        },
+      );
+
+      if (val.resumo.possuiDivergencias) {
+        avisos.push(
+          `O memorial possui divergências registradas (${val.resumo.avisos} aviso(s), ${val.resumo.erros} erro(s)).`,
+        );
+      }
+
+      setPendingDxfPreview({
+        dxfContent: stringDxf,
+        fileName,
+        aproximado: val.resumo.dxfAproximado,
+        avisos,
+        label: terreno.titulo,
+      });
+
+      setTimeout(() => {
+        previewSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }, 60);
+    } catch (error) {
+      setErroEnvioDxf(
+        error instanceof Error
+          ? error.message
+          : "Falha ao gerar pré-visualização do DXF.",
+      );
+    } finally {
+      setGerandoPreviewDxf(false);
+    }
   };
 
   const handleDownloadDxfUnificado = async () => {
-    const itens = terrenos.map((t) => ({
-      id: t.id,
-      titulo: t.titulo,
-      dados: t.resultado,
-      validacao: validacoes[t.id],
-    }));
+    if (gerandoPreviewDxf) return;
 
-    const nomeBase = arquivoNome.replace(/\.pdf$/i, "");
-    const res = await gerarDXFMultiplosTerrenos(itens, {
-      ...opcoesDxf,
-      nomeArquivo: `${nomeBase}_completo.dxf`,
+    const itensValidos = terrenos
+      .map((t) => ({
+        id: t.id,
+        titulo: t.titulo,
+        dados: t.resultado,
+        validacao: validacoes[t.id],
+      }))
+      .filter((item) => item.validacao?.resumo.permiteGeracaoDXF);
+
+    if (itensValidos.length === 0) {
+      setErroEnvioDxf(
+        "Nenhum dos terrenos identificados possui dados suficientes para gerar DXF.",
+      );
+      return;
+    }
+
+    setGerandoPreviewDxf(true);
+    setErroEnvioDxf(null);
+    setDxfEnviadoChat(null);
+    setResultadoDxf(null);
+
+    try {
+      const nomeBase =
+        arquivoNome.replace(/\.pdf$/i, "").trim() || "matricula";
+      const fileName = `${nomeBase}_todos_terrenos.dxf`;
+      const { stringDxf, avisos } = await gerarDXFStringMultiplosTerrenos(
+        itensValidos,
+        {
+          ...opcoesDxf,
+          nomeArquivo: fileName,
+        },
+      );
+
+      setPendingDxfPreview({
+        dxfContent: stringDxf,
+        fileName,
+        aproximado: itensValidos.some(
+          (item) => item.validacao.resumo.dxfAproximado,
+        ),
+        avisos,
+        label: `Unificado (${itensValidos.length} terrenos)`,
+      });
+
+      setTimeout(() => {
+        previewSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }, 60);
+    } catch (error) {
+      setErroEnvioDxf(
+        error instanceof Error
+          ? error.message
+          : "Falha ao gerar pré-visualização do DXF unificado.",
+      );
+    } finally {
+      setGerandoPreviewDxf(false);
+    }
+  };
+
+  const handleRecusarPreview = () => {
+    if (enviandoDxfChat) return;
+    setPendingDxfPreview(null);
+    setErroEnvioDxf(null);
+    setDxfEnviadoChat(null);
+    setEtapa("configuracao");
+  };
+
+  const handleAprovarEBaixarLocal = () => {
+    if (!pendingDxfPreview) return;
+    const safeName = pendingDxfPreview.fileName.toLowerCase().endsWith(".dxf")
+      ? pendingDxfPreview.fileName
+      : `${pendingDxfPreview.fileName}.dxf`;
+
+    triggerLocalDxfDownload(pendingDxfPreview.dxfContent, safeName);
+    setResultadoDxf({
+      sucesso: true,
+      mensagem: pendingDxfPreview.aproximado
+        ? "DXF aprovado e baixado com ressalvas/aproximações."
+        : "Arquivo DXF aprovado e baixado com sucesso.",
+      aproximado: pendingDxfPreview.aproximado,
+      avisos: pendingDxfPreview.avisos,
     });
-    setResultadoDxf(res);
+  };
+
+  const handleAprovarEEnviarNoChat = async () => {
+    if (!pendingDxfPreview || !chatConversaId || enviandoDxfChat) return;
+
+    const safeName = pendingDxfPreview.fileName.toLowerCase().endsWith(".dxf")
+      ? pendingDxfPreview.fileName
+      : `${pendingDxfPreview.fileName}.dxf`;
+
+    const dxfFile = new File([pendingDxfPreview.dxfContent], safeName, {
+      type: "application/dxf",
+    });
+
+    setEnviandoDxfChat(true);
+    setErroEnvioDxf(null);
+
+    try {
+      await uploadChatFile3Step(chatConversaId, dxfFile);
+      setDxfEnviadoChat({ fileName: safeName });
+      setResultadoDxf({
+        sucesso: true,
+        mensagem: `Desenho aprovado e enviado ao atendimento (${safeName}).`,
+        aproximado: pendingDxfPreview.aproximado,
+        avisos: pendingDxfPreview.avisos,
+      });
+    } catch (error) {
+      setErroEnvioDxf(
+        error instanceof Error
+          ? error.message
+          : "Erro ao enviar o arquivo DXF para o chat.",
+      );
+    } finally {
+      setEnviandoDxfChat(false);
+    }
   };
 
   const formatarTamanho = (bytes: number) => {
@@ -331,54 +628,101 @@ export default function EnviarArquivos() {
         </header>
 
         {/* 1. ETAPA DE UPLOAD */}
-        {etapa === "upload" && (
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
-            style={{
-              border: `2px dashed ${isDragging ? "#3b82f6" : "#cbd5e1"}`,
-              borderRadius: "12px",
-              padding: "48px 20px",
-              textAlign: "center",
-              backgroundColor: isDragging ? "#f0f9ff" : "#f8fafc",
-              transition: "all 0.2s ease",
-              cursor: "pointer",
-              marginBottom: "24px",
-            }}
-          >
-            <input
-              type="file"
-              id="pdf-upload-input"
-              accept="application/pdf"
-              onChange={handleInputChange}
-              style={{ display: "none" }}
-            />
-            <label
-              htmlFor="pdf-upload-input"
-              style={{ cursor: "pointer", display: "block" }}
+        {etapa === "upload" &&
+          (carregandoDoChat ? (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                border: "2px dashed #93c5fd",
+                borderRadius: "12px",
+                padding: "48px 20px",
+                textAlign: "center",
+                backgroundColor: "#eff6ff",
+                marginBottom: "24px",
+              }}
             >
-              <div style={{ fontSize: "48px", marginBottom: "12px" }}>📄</div>
+              <div style={{ fontSize: "42px", marginBottom: "12px" }}>⏳</div>
               <h3
                 style={{
                   fontSize: "18px",
                   fontWeight: "600",
                   margin: "0 0 6px 0",
-                  color: "#374151",
+                  color: "#1e40af",
                 }}
               >
-                Clique ou arraste a Matrícula Imobiliária em PDF aqui
+                Carregando matrícula do atendimento...
               </h3>
-              <p style={{ fontSize: "14px", color: "#6b7280", margin: 0 }}>
-                O PDF será exibido na tela para você consultar as páginas e
-                indicar os memoriais.
+              <p style={{ fontSize: "14px", color: "#475569", margin: 0 }}>
+                Baixando e preparando o PDF para leitura e seleção de páginas.
               </p>
-            </label>
-          </div>
-        )}
+            </div>
+          ) : (
+            <>
+              {erroCargaChat && (
+                <div
+                  role="alert"
+                  style={{
+                    backgroundColor: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    color: "#b91c1c",
+                    borderRadius: "8px",
+                    padding: "12px 16px",
+                    marginBottom: "16px",
+                    fontSize: "14px",
+                    fontWeight: "500",
+                  }}
+                >
+                  {erroCargaChat}
+                </div>
+              )}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                style={{
+                  border: `2px dashed ${isDragging ? "#3b82f6" : "#cbd5e1"}`,
+                  borderRadius: "12px",
+                  padding: "48px 20px",
+                  textAlign: "center",
+                  backgroundColor: isDragging ? "#f0f9ff" : "#f8fafc",
+                  transition: "all 0.2s ease",
+                  cursor: "pointer",
+                  marginBottom: "24px",
+                }}
+              >
+                <input
+                  type="file"
+                  id="pdf-upload-input"
+                  accept="application/pdf"
+                  onChange={handleInputChange}
+                  style={{ display: "none" }}
+                />
+                <label
+                  htmlFor="pdf-upload-input"
+                  style={{ cursor: "pointer", display: "block" }}
+                >
+                  <h3
+                    style={{
+                      fontSize: "18px",
+                      fontWeight: "600",
+                      margin: "0 0 6px 0",
+                      color: "#374151",
+                    }}
+                  >
+                    Clique ou arraste a Matrícula Imobiliária em PDF aqui
+                  </h3>
+                  <p style={{ fontSize: "14px", color: "#6b7280", margin: 0 }}>
+                    O PDF será exibido na tela para você consultar as páginas e
+                    indicar os memoriais.
+                  </p>
+                </label>
+              </div>
+            </>
+          ))}
 
         {/* 2. ETAPA DE CONFIGURAÇÃO (PDF Viewer Lado a Lado com Seleção Manual de Intervalos e Terrenos) */}
         {etapa === "configuracao" && (
@@ -425,7 +769,7 @@ export default function EnviarArquivos() {
                     color: "#111827",
                   }}
                 >
-                  📎 {arquivoNome}
+                  {arquivoNome}
                 </h2>
               </div>
               <div
@@ -446,21 +790,7 @@ export default function EnviarArquivos() {
                 <span style={{ color: "#9ca3af", fontSize: "13px" }}>
                   ({formatarTamanho(tamanhoBytes)})
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setEtapa("upload")}
-                  style={{
-                    background: "transparent",
-                    border: "1px solid #d1d5db",
-                    color: "#6b7280",
-                    padding: "6px 12px",
-                    borderRadius: "6px",
-                    fontSize: "13px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Trocar arquivo
-                </button>
+
               </div>
             </div>
 
@@ -497,7 +827,7 @@ export default function EnviarArquivos() {
                       color: "#334155",
                     }}
                   >
-                    📖 Consulta do PDF ({totalPaginas} pág
+                    Consulta do PDF ({totalPaginas} pág
                     {totalPaginas !== 1 ? "s" : ""})
                   </span>
                   <span style={{ fontSize: "11px", color: "#64748b" }}>
@@ -906,7 +1236,7 @@ export default function EnviarArquivos() {
                       width: "100%",
                     }}
                   >
-                    🚀 Iniciar Leitura das Páginas Selecionadas
+                    Iniciar Leitura das Páginas Selecionadas
                   </button>
                 </div>
               </div>
@@ -1017,7 +1347,6 @@ export default function EnviarArquivos() {
                 <div
                   style={{ display: "flex", alignItems: "center", gap: "10px" }}
                 >
-                  <span style={{ fontSize: "24px" }}>⚠️</span>
                   <div>
                     <h4
                       style={{
@@ -1124,8 +1453,8 @@ export default function EnviarArquivos() {
                   }}
                 >
                   {mostrarPdfNoResultado
-                    ? "👁️ Ocultar PDF"
-                    : "👁️ Ver PDF Original"}
+                    ? "Ocultar PDF"
+                    : "Ver PDF Original"}
                 </button>
 
                 <button
@@ -1142,13 +1471,14 @@ export default function EnviarArquivos() {
                     cursor: "pointer",
                   }}
                 >
-                  ⚙️ Ajustar Páginas / Configuração
+                  Ajustar Páginas / Configuração
                 </button>
 
                 {terrenos.length > 1 && (
                   <button
                     type="button"
                     onClick={handleDownloadDxfUnificado}
+                    disabled={gerandoPreviewDxf}
                     style={{
                       backgroundColor: "#1e40af",
                       color: "#ffffff",
@@ -1157,11 +1487,13 @@ export default function EnviarArquivos() {
                       borderRadius: "6px",
                       fontWeight: "600",
                       fontSize: "13px",
-                      cursor: "pointer",
+                      cursor: gerandoPreviewDxf ? "not-allowed" : "pointer",
                       boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
                     }}
                   >
-                    📥 Baixar DXF Unificado (Todos os Lotes)
+                    {gerandoPreviewDxf
+                      ? "Gerando desenho…"
+                      : "📐 Pré-visualizar DXF Unificado (Todos os Lotes)"}
                   </button>
                 )}
               </div>
@@ -1210,6 +1542,264 @@ export default function EnviarArquivos() {
                     borderRadius: "6px",
                   }}
                 />
+              </div>
+            )}
+
+            {/* Etapa 1: Portão de Conferência Visual do DXF */}
+            {pendingDxfPreview && (
+              <div
+                ref={previewSectionRef}
+                style={{
+                  background: "#ffffff",
+                  border: "2px solid #2563eb",
+                  borderRadius: "12px",
+                  padding: "20px",
+                  marginBottom: "20px",
+                  boxShadow: "0 4px 12px rgba(37, 99, 235, 0.12)",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "10px",
+                    marginBottom: "14px",
+                  }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        color: "#1d4ed8",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.05em",
+                      }}
+                    >
+                      Conferência Visual Obrigatória
+                    </span>
+                    <h3
+                      style={{
+                        margin: "2px 0 0 0",
+                        fontSize: "17px",
+                        fontWeight: 700,
+                        color: "#111827",
+                      }}
+                    >
+                      Pré-visualização do DXF — {pendingDxfPreview.label}
+                    </h3>
+                  </div>
+                  <span style={{ fontSize: "12px", color: "#64748b" }}>
+                    Arraste para mover · Roda do mouse para zoom
+                  </span>
+                </div>
+
+                <DxfViewer
+                  dxfContent={pendingDxfPreview.dxfContent}
+                  fileName={pendingDxfPreview.fileName}
+                  height={440}
+                />
+
+                {pendingDxfPreview.avisos.length > 0 && (
+                  <div
+                    style={{
+                      background: "#fffbeb",
+                      border: "1px solid #fde68a",
+                      borderRadius: "8px",
+                      padding: "12px 14px",
+                      marginTop: "14px",
+                      color: "#92400e",
+                      fontSize: "13px",
+                    }}
+                  >
+                    <strong>Avisos do memorial:</strong>
+                    <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                      {pendingDxfPreview.avisos.map((av, idx) => (
+                        <li key={idx}>{av}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    marginTop: "16px",
+                    paddingTop: "16px",
+                    borderTop: "1px solid #e5e7eb",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "12px",
+                  }}
+                >
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "14px",
+                      fontWeight: 700,
+                      color: "#0f172a",
+                    }}
+                  >
+                    O desenho gerado confere com os dados da matrícula?
+                  </p>
+
+                  <div
+                    style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}
+                  >
+                    <button
+                      type="button"
+                      onClick={handleRecusarPreview}
+                      disabled={enviandoDxfChat}
+                      style={{
+                        background: "#fef2f2",
+                        color: "#b91c1c",
+                        border: "1px solid #fca5a5",
+                        padding: "9px 16px",
+                        borderRadius: "8px",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        cursor: enviandoDxfChat ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      ✕ Recusar / Ajustar Intervalos
+                    </button>
+
+                    {chatConversaId ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleAprovarEBaixarLocal}
+                          disabled={enviandoDxfChat}
+                          style={{
+                            background: "#f8fafc",
+                            color: "#334155",
+                            border: "1px solid #cbd5e1",
+                            padding: "9px 14px",
+                            borderRadius: "8px",
+                            fontSize: "13px",
+                            fontWeight: 600,
+                            cursor: enviandoDxfChat ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          📥 Baixar cópia local
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleAprovarEEnviarNoChat()}
+                          disabled={
+                            enviandoDxfChat || Boolean(dxfEnviadoChat)
+                          }
+                          style={{
+                            background: dxfEnviadoChat
+                              ? "#047857"
+                              : "#059669",
+                            color: "#ffffff",
+                            border: "none",
+                            padding: "9px 18px",
+                            borderRadius: "8px",
+                            fontSize: "14px",
+                            fontWeight: 700,
+                            cursor:
+                              enviandoDxfChat || dxfEnviadoChat
+                                ? "not-allowed"
+                                : "pointer",
+                          }}
+                        >
+                          {enviandoDxfChat
+                            ? "Enviando DXF para o chat…"
+                            : dxfEnviadoChat
+                              ? "✓ Enviado ao Chat"
+                              : "✓ Aprovar Desenho e Enviar no Chat"}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleAprovarEBaixarLocal}
+                        style={{
+                          background: "#059669",
+                          color: "#ffffff",
+                          border: "none",
+                          padding: "9px 18px",
+                          borderRadius: "8px",
+                          fontSize: "14px",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        ✓ Aprovar e Baixar DXF
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {erroEnvioDxf && (
+                  <div
+                    role="alert"
+                    style={{
+                      marginTop: "12px",
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#b91c1c",
+                      padding: "10px 14px",
+                      borderRadius: "8px",
+                      fontSize: "13px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {erroEnvioDxf}
+                  </div>
+                )}
+
+                {dxfEnviadoChat && chatConversaId && (
+                  <div
+                    role="status"
+                    style={{
+                      marginTop: "14px",
+                      background: "#ecfdf5",
+                      border: "1px solid #a7f3d0",
+                      color: "#065f46",
+                      padding: "14px 16px",
+                      borderRadius: "8px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "12px",
+                    }}
+                  >
+                    <span style={{ fontSize: "14px", fontWeight: 600 }}>
+                      ✓ Arquivo <strong>{dxfEnviadoChat.fileName}</strong>{" "}
+                      publicado com sucesso no atendimento!
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/chat?conversaId=${encodeURIComponent(chatConversaId)}`,
+                          {
+                            state: { conversaId: chatConversaId },
+                          },
+                        )
+                      }
+                      style={{
+                        background: "#0b50bd",
+                        color: "#ffffff",
+                        border: "none",
+                        padding: "9px 16px",
+                        borderRadius: "8px",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      ← Voltar para o Atendimento
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1404,7 +1994,10 @@ export default function EnviarArquivos() {
                     <button
                       type="button"
                       onClick={() => handleDownloadDxfIndividual(terrenoAtivo)}
-                      disabled={!validacaoAtiva.resumo.permiteGeracaoDXF}
+                      disabled={
+                        !validacaoAtiva.resumo.permiteGeracaoDXF ||
+                        gerandoPreviewDxf
+                      }
                       style={{
                         backgroundColor: validacaoAtiva.resumo.permiteGeracaoDXF
                           ? "#059669"
@@ -1415,13 +2008,17 @@ export default function EnviarArquivos() {
                         borderRadius: "6px",
                         fontWeight: "600",
                         fontSize: "14px",
-                        cursor: validacaoAtiva.resumo.permiteGeracaoDXF
-                          ? "pointer"
-                          : "not-allowed",
+                        cursor:
+                          validacaoAtiva.resumo.permiteGeracaoDXF &&
+                          !gerandoPreviewDxf
+                            ? "pointer"
+                            : "not-allowed",
                         boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
                       }}
                     >
-                      📥 Baixar DXF deste Terreno
+                      {gerandoPreviewDxf
+                        ? "Gerando desenho…"
+                        : "📐 Pré-visualizar DXF deste Terreno"}
                     </button>
                   </div>
                 </div>

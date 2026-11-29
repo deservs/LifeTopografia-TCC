@@ -1,11 +1,21 @@
 export type AccountRole =
-  | "PESSOA_FISICA"
-  | "EMPRESA"
-  | "ADMIN"
-  | "AUXILIAR"
-  | "PESSOA_JURIDICA";
+  "PESSOA_FISICA" | "EMPRESA" | "ADMIN" | "AUXILIAR" | "PESSOA_JURIDICA";
 
-export type ProfileStatus = "ATIVO" | "EXCLUIDO" | "AFASTADO" | "PENDENTE";
+export type ProfileStatus =
+  | "ATIVO"
+  | "INATIVO"
+  | "EXCLUIDO"
+  | "AFASTADO"
+  | "PENDENTE";
+
+export interface HelperPermissions {
+  visualizar_cadastro_users: boolean;
+  revisar_matricula_ocr: boolean;
+  responder_chat: boolean;
+  editar_inativar_users: boolean;
+  acessar_baixar_arquivos: boolean;
+  criar_editar_faq: boolean;
+}
 
 export interface UserProfile {
   id: string;
@@ -15,6 +25,7 @@ export interface UserProfile {
   status: ProfileStatus;
   cnpj?: string;
   avatarUrl?: string;
+  helperPermissions?: HelperPermissions;
 }
 
 export interface CompanyMember {
@@ -61,6 +72,7 @@ export function normalizeAccountRole(
 
 export function normalizeProfileStatus(rawStatus: unknown): ProfileStatus {
   const token = normalizeToken(rawStatus);
+  if (token === "INATIVO") return "INATIVO";
   if (token === "EXCLUIDO") return "EXCLUIDO";
   if (token === "AFASTADO") return "AFASTADO";
   if (token === "PENDENTE") return "PENDENTE";

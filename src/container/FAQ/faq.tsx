@@ -1,12 +1,25 @@
-import { useState, useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiRequest } from "../../lib/apiClient";
+import { getAvatarPublicUrl } from "../../utils/users/urlConversor";
 import "./faq.css";
 
 interface FaqItem {
-  id: number;
+  id: number | string;
   question: string;
   answer: string;
-  category: "geral" | "tecnico" | "orcamento" | "seguranca";
+  shortDescription?: string;
+  imageUrl?: string;
+  category: string;
+}
+
+interface ServicoFaqRow {
+  id: number;
+  categoria: string;
+  titulo: string;
+  descricao_curta: string;
+  descricao_longa: string | null;
+  imagem_url: string | null;
 }
 
 const FAQ_DATA: FaqItem[] = [
@@ -62,31 +75,80 @@ const FAQ_DATA: FaqItem[] = [
   },
 ];
 
+const DEFAULT_VISIBLE_COUNT = 7;
+
 export default function FAQ() {
-  const [openItemIds, setOpenItemIds] = useState<number[]>([1]); // Primeira pergunta aberta por padrão
+  const [faqItems, setFaqItems] = useState<FaqItem[]>(FAQ_DATA);
+  const [openItemIds, setOpenItemIds] = useState<Array<number | string>>([1]); // Primeira pergunta aberta por padrão
   const [searchTerm, setSearchTerm] = useState("");
 
   const searchInputId = useId();
 
-  const toggleItem = (id: number) => {
+  useEffect(() => {
+    let active = true;
+
+    async function loadDynamicFaq() {
+      const response = await apiRequest<ServicoFaqRow[]>("/api/servicos", {
+        auth: false,
+      });
+
+      if (!active || !response.ok || !Array.isArray(response.data)) return;
+      if (response.data.length === 0) return;
+
+      const mapped: FaqItem[] = response.data.map((row, index) => {
+        const cleanTitle = row.titulo.trim().replace(/^\d+\.\s*/, "");
+        return {
+          id: `db-${row.id}`,
+          question: `${FAQ_DATA.length + index + 1}. ${cleanTitle}`,
+          answer: row.descricao_longa?.trim() || row.descricao_curta,
+          shortDescription:
+            row.descricao_longa?.trim() &&
+            row.descricao_longa.trim() !== row.descricao_curta.trim()
+              ? row.descricao_curta
+              : undefined,
+          imageUrl: getAvatarPublicUrl(row.imagem_url),
+          category: row.categoria || "geral",
+        };
+      });
+
+      setFaqItems([...FAQ_DATA, ...mapped]);
+    }
+
+    void loadDynamicFaq();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleItem = (id: number | string) => {
     setOpenItemIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
 
+  const filteredFaq = faqItems.filter(
+    (item) =>
+      item.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.answer.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (item.shortDescription ?? "")
+        .toLowerCase()
+        .includes(searchTerm.toLowerCase()),
+  );
+
+  const hasSearch = searchTerm.trim().length > 0;
+  const visibleFaq =
+    hasSearch
+      ? filteredFaq
+      : filteredFaq.slice(0, DEFAULT_VISIBLE_COUNT);
+
   const expandAll = () => {
-    setOpenItemIds(FAQ_DATA.map((item) => item.id));
+    setOpenItemIds(visibleFaq.map((item) => item.id));
   };
 
   const collapseAll = () => {
     setOpenItemIds([]);
   };
-
-  const filteredFaq = FAQ_DATA.filter(
-    (item) =>
-      item.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.answer.toLowerCase().includes(searchTerm.toLowerCase()),
-  );
 
   return (
     <>
@@ -169,14 +231,14 @@ export default function FAQ() {
               <div className="faq-card-header-info">
                 <h2>Perguntas Frequentes (FAQ) – Life Topografia</h2>
                 <span className="faq-card-count">
-                  {filteredFaq.length} de {FAQ_DATA.length} perguntas
+                  {visibleFaq.length} de {faqItems.length} perguntas
                 </span>
               </div>
             </header>
 
             <div className="faq-items-list" role="region" aria-live="polite">
-              {filteredFaq.length > 0 ? (
-                filteredFaq.map((item) => {
+              {visibleFaq.length > 0 ? (
+                visibleFaq.map((item) => {
                   const isOpen = openItemIds.includes(item.id);
                   const buttonId = `faq-btn-${item.id}`;
                   const panelId = `faq-panel-${item.id}`;
@@ -226,7 +288,27 @@ export default function FAQ() {
                         }}
                       >
                         <div className="faq-answer-inner">
+                          {item.shortDescription && (
+                            <p>
+                              <strong>{item.shortDescription}</strong>
+                            </p>
+                          )}
                           <p>{item.answer}</p>
+                          {item.imageUrl && (
+                            <img
+                              src={item.imageUrl}
+                              alt={item.question}
+                              loading="lazy"
+                              style={{
+                                display: "block",
+                                maxWidth: "100%",
+                                maxHeight: "280px",
+                                marginTop: "12px",
+                                borderRadius: "8px",
+                                objectFit: "cover",
+                              }}
+                            />
+                          )}
                         </div>
                       </div>
                     </article>

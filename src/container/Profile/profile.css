@@ -746,7 +746,7 @@
 }
 .profile-helpers-checkboxes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 10px 14px;
   padding: 12px;
   background: #fff;
@@ -1065,4 +1065,71 @@
   .profile-signout-button {
     min-height: 50px;
   }
+}
+
+/* Painel de Gerenciamento de FAQ / Serviços */
+.profile-faq-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.profile-faq-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.profile-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #bcbcbc;
+  border-radius: 4px;
+  background: #fff;
+  color: #000;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+.profile-faq-image-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-faq-upload-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.profile-faq-image-preview img,
+.profile-faq-item-thumb img {
+  display: block;
+  max-width: 220px;
+  max-height: 140px;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid #bcbcbc;
+  object-fit: cover;
+}
+.profile-faq-item-title {
+  color: #171717;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+.profile-faq-item-short {
+  margin: 0;
+  color: #333;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+.profile-faq-item-long {
+  margin: 0;
+  color: #555;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre-line;
 }
