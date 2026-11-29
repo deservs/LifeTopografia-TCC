@@ -7,6 +7,11 @@ import { s3Client } from "../../Shared/storage/r2.js";
 import { supabaseAdmin } from "../../Shared/database/banco.js";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "../../config/env.js";
+import {
+  isConversationInHelperScope,
+  resolveHelperPermissionScope,
+  type HelperPermissionScope,
+} from "../admin/helperPermissions.js";
 
 export type StatusProjeto =
   | "ORCAMENTO"
@@ -92,8 +97,34 @@ export class ChatDomainError extends Error {
   }
 }
 
-function checkIsStaff(role: string): boolean {
+type ChatHelperPermission = "responder_chat" | "acessar_baixar_arquivos";
+type AllowedHelperScope = Extract<HelperPermissionScope, { allowed: true }>;
+
+// Usado apenas para rotulagem visual de remetente no histórico (nunca para autorização).
+function isStaffSenderRole(role: string): boolean {
   return role === "ADMIN" || role === "AUXILIAR";
+}
+
+async function requireHelperChatScope(
+  userId: string,
+  permission: ChatHelperPermission,
+): Promise<AllowedHelperScope> {
+  const result = await resolveHelperPermissionScope(userId, permission);
+  if (!result.ok) {
+    throw new Error(result.message);
+  }
+
+  if (!result.scope.allowed) {
+    throw new ChatDomainError(
+      "FORBIDDEN",
+      permission === "acessar_baixar_arquivos"
+        ? "Acesso negado: você não tem permissão para acessar ou enviar arquivos no chat."
+        : "Acesso negado: você não tem permissão para atender no chat.",
+      403,
+    );
+  }
+
+  return result.scope;
 }
 
 async function getUserProfileStatus(userId: string): Promise<string | null> {
@@ -184,6 +215,7 @@ async function assertChatAccess(
   userId: string,
   role: string,
   conversaId: string,
+  requiredHelperPermission: ChatHelperPermission = "responder_chat",
 ): Promise<ChatAccessResult> {
   const { data: chatData, error: chatError } = await supabaseAdmin
     .from("conversas")
@@ -202,19 +234,35 @@ async function assertChatAccess(
     );
   }
 
-  const isStaff = checkIsStaff(role);
-  if (!isStaff) {
-    const ownerId = await resolveClientOwnerId(userId, role);
-    if (chatData.remetente_id !== ownerId) {
+  if (role === "ADMIN") {
+    return { conversa: chatData, isStaff: true };
+  }
+
+  if (role === "AUXILIAR") {
+    const helperScope = await requireHelperChatScope(
+      userId,
+      requiredHelperPermission,
+    );
+    if (!isConversationInHelperScope(helperScope, chatData)) {
       throw new ChatDomainError(
         "FORBIDDEN",
         "Acesso negado: você não tem permissão para acessar esta conversa.",
         403,
       );
     }
+    return { conversa: chatData, isStaff: true };
   }
 
-  return { conversa: chatData, isStaff };
+  const ownerId = await resolveClientOwnerId(userId, role);
+  if (chatData.remetente_id !== ownerId) {
+    throw new ChatDomainError(
+      "FORBIDDEN",
+      "Acesso negado: você não tem permissão para acessar esta conversa.",
+      403,
+    );
+  }
+
+  return { conversa: chatData, isStaff: false };
 }
 
 export async function getOrCreateClientConversation(
@@ -284,7 +332,13 @@ export async function listConversations(
   userId: string,
   role: string,
 ): Promise<{ isStaff: boolean; conversas: EnrichedConversa[] }> {
-  const isStaff = checkIsStaff(role);
+  let helperScope: AllowedHelperScope | null = null;
+
+  if (role === "AUXILIAR") {
+    helperScope = await requireHelperChatScope(userId, "responder_chat");
+  }
+
+  const isStaff = role === "ADMIN" || role === "AUXILIAR";
   if (!isStaff) {
     const ownerId = await resolveClientOwnerId(userId, role);
     const userStatus = await getUserProfileStatus(userId);
@@ -330,11 +384,20 @@ export async function listConversations(
     return { isStaff: false, conversas: enriched };
   }
 
-  // Visão Staff (ADMIN / AUXILIAR): carrega todas as conversas + perfis + não lidas em paralelo
+  // Visão Staff (ADMIN ou AUXILIAR autorizado): aplica escopo quando o auxiliar não é Global
+  let conversasQuery = supabaseAdmin
+    .from("conversas")
+    .select("id, remetente_id, destinatario_id, status_projeto, created_at");
+
+  if (helperScope && !helperScope.isGlobal) {
+    const targetList = helperScope.allowedTargetIds.join(",");
+    conversasQuery = conversasQuery.or(
+      `remetente_id.in.(${targetList}),destinatario_id.in.(${targetList})`,
+    );
+  }
+
   const [conversasRes, unreadRes] = await Promise.all([
-    supabaseAdmin
-      .from("conversas")
-      .select("id, remetente_id, destinatario_id, status_projeto, created_at")
+    conversasQuery
       .order("created_at", { ascending: false })
       .returns<ConversaRow[]>(),
     supabaseAdmin
@@ -347,14 +410,18 @@ export async function listConversations(
     throw new Error(`Erro ao listar conversas: ${conversasRes.error.message}`);
   }
 
-  const allConversas = conversasRes.data ?? [];
+  const rawConversas = conversasRes.data ?? [];
+  const allConversas =
+    helperScope && !helperScope.isGlobal
+      ? rawConversas.filter((conv) => isConversationInHelperScope(helperScope, conv))
+      : rawConversas;
   const uniqueClientIds = Array.from(
     new Set(allConversas.map((c) => c.remetente_id)),
   );
 
   interface PerfilResumo {
     id: string;
-    nome: string | null;
+    nome_ou_razao: string | null;
     tipo_perfil: string;
     cnpj: string | null;
   }
@@ -403,7 +470,7 @@ export async function listConversations(
       cliente: perfil
         ? {
             id: perfil.id,
-            nome: perfil.nome ?? "Cliente sem nome",
+            nome: perfil.nome_ou_razao ?? "Cliente sem nome",
             tipo_perfil: perfil.tipo_perfil,
             documento: perfil.cnpj ?? null,
           }
@@ -423,7 +490,12 @@ export async function getConversationMessages(
   arquivos: ArquivoChatRow[];
   avaliacao: AvaliacaoRow | null;
 }> {
-  const { conversa } = await assertChatAccess(userId, role, conversaId);
+  const { conversa } = await assertChatAccess(
+    userId,
+    role,
+    conversaId,
+    "responder_chat",
+  );
 
   // Marca como lida apenas mensagens enviadas pelo outro participante
   const { error: readError } = await supabaseAdmin
@@ -509,7 +581,7 @@ export async function getConversationMessages(
   const enrichedMessages: MensagemRow[] = rawMessages.map((msg) => {
     const sender = sendersMap.get(msg.remetente_id);
     const remetenteLado: RemetenteLado = sender?.tipo_perfil
-      ? checkIsStaff(sender.tipo_perfil)
+      ? isStaffSenderRole(sender.tipo_perfil)
         ? "EQUIPE_LIFE"
         : "CLIENTE"
       : msg.remetente_id === conversa.remetente_id
@@ -538,7 +610,12 @@ export async function sendTextMessage(
   texto: string,
 ): Promise<MensagemRow> {
   await assertUserNotInactive(userId, role);
-  const { conversa } = await assertChatAccess(userId, role, conversaId);
+  const { conversa } = await assertChatAccess(
+    userId,
+    role,
+    conversaId,
+    "responder_chat",
+  );
 
   if (isConversationClosed(conversa.status_projeto)) {
     throw new ChatDomainError(
@@ -583,6 +660,7 @@ export async function createBudgetProposal(
     userId,
     role,
     conversaId,
+    "responder_chat",
   );
 
   if (!isStaff) {
@@ -675,6 +753,7 @@ export async function respondBudgetProposal(
     userId,
     role,
     msg.conversa_id,
+    "responder_chat",
   );
 
   if (isStaff) {
@@ -794,6 +873,7 @@ export async function updateChatStatus(
     userId,
     role,
     conversaId,
+    "responder_chat",
   );
 
   if (action === "COMPLETO" && !isStaff) {
@@ -836,10 +916,19 @@ export async function submitRating(
   nota: number,
   comentario?: string,
 ): Promise<AvaliacaoRow> {
+  if (role === "ADMIN" || role === "AUXILIAR") {
+    throw new ChatDomainError(
+      "FORBIDDEN",
+      "Apenas o cliente pode avaliar o atendimento.",
+      403,
+    );
+  }
+
   const { conversa, isStaff } = await assertChatAccess(
     userId,
     role,
     conversaId,
+    "responder_chat",
   );
 
   if (isStaff) {
@@ -910,7 +999,12 @@ export async function requestChatUploadUrl(
   },
 ) {
   await assertUserNotInactive(userId, role);
-  const { conversa } = await assertChatAccess(userId, role, conversaId);
+  const { conversa } = await assertChatAccess(
+    userId,
+    role,
+    conversaId,
+    "acessar_baixar_arquivos",
+  );
   const safeName = input.nome_arquivo.replace(/[^a-zA-Z0-9._-]/g, "_");
   if (isConversationClosed(conversa.status_projeto)) {
     throw new ChatDomainError(
@@ -953,7 +1047,12 @@ export async function confirmChatUpload(
   },
 ) {
   await assertUserNotInactive(userId, role);
-  const { conversa } = await assertChatAccess(userId, role, conversaId);
+  const { conversa } = await assertChatAccess(
+    userId,
+    role,
+    conversaId,
+    "acessar_baixar_arquivos",
+  );
   if (isConversationClosed(conversa.status_projeto)) {
     throw new ChatDomainError(
       "CHAT_CLOSED",
@@ -1051,7 +1150,12 @@ export async function getChatFileDownloadUrl(
       404,
     );
   }
-  await assertChatAccess(userId, role, arquivoRes.conversa_id);
+  await assertChatAccess(
+    userId,
+    role,
+    arquivoRes.conversa_id,
+    "acessar_baixar_arquivos",
+  );
   const safeDispositionName = arquivoRes.nome_arquivo.replace(/[^a-zA-Z0-9._-]/g, "_");
     const command = new GetObjectCommand({
       Bucket: env.AWS_S3_BUCKET_NAME!,

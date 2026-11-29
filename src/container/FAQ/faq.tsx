@@ -75,8 +75,6 @@ const FAQ_DATA: FaqItem[] = [
   },
 ];
 
-const DEFAULT_VISIBLE_COUNT = 7;
-
 export default function FAQ() {
   const [faqItems, setFaqItems] = useState<FaqItem[]>(FAQ_DATA);
   const [openItemIds, setOpenItemIds] = useState<Array<number | string>>([1]); // Primeira pergunta aberta por padrão
@@ -95,11 +93,11 @@ export default function FAQ() {
       if (!active || !response.ok || !Array.isArray(response.data)) return;
       if (response.data.length === 0) return;
 
-      const mapped: FaqItem[] = response.data.map((row, index) => {
+      const mapped: FaqItem[] = response.data.map((row) => {
         const cleanTitle = row.titulo.trim().replace(/^\d+\.\s*/, "");
         return {
           id: `db-${row.id}`,
-          question: `${FAQ_DATA.length + index + 1}. ${cleanTitle}`,
+          question: cleanTitle || row.titulo.trim(),
           answer: row.descricao_longa?.trim() || row.descricao_curta,
           shortDescription:
             row.descricao_longa?.trim() &&
@@ -111,7 +109,7 @@ export default function FAQ() {
         };
       });
 
-      setFaqItems([...FAQ_DATA, ...mapped]);
+      setFaqItems([...mapped, ...FAQ_DATA]);
     }
 
     void loadDynamicFaq();
@@ -136,11 +134,7 @@ export default function FAQ() {
         .includes(searchTerm.toLowerCase()),
   );
 
-  const hasSearch = searchTerm.trim().length > 0;
-  const visibleFaq =
-    hasSearch
-      ? filteredFaq
-      : filteredFaq.slice(0, DEFAULT_VISIBLE_COUNT);
+  const visibleFaq = filteredFaq;
 
   const expandAll = () => {
     setOpenItemIds(visibleFaq.map((item) => item.id));

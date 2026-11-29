@@ -10,10 +10,14 @@ function RouteAuthLoading() {
 }
 
 export function GuestRoute() {
-  const { status, isPasswordRecovery } = useAuth();
+  const { status, user, isPasswordRecovery } = useAuth();
 
   if (status === "loading") {
     return <RouteAuthLoading />;
+  }
+
+  if (status === "authenticated" && user?.status === "PENDENTE") {
+    return <Navigate to="/definir-senha" replace />;
   }
 
   if (status === "authenticated" && !isPasswordRecovery) {
@@ -35,6 +39,10 @@ export function ProtectedRoute() {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
+  if (user.status === "PENDENTE" && location.pathname !== "/definir-senha") {
+    return <Navigate to="/definir-senha" replace />;
+  }
+
   return <Outlet />;
 }
 
@@ -48,6 +56,10 @@ export function AdminRoute() {
 
   if (status !== "authenticated" || !user) {
     return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  if (user.status === "PENDENTE") {
+    return <Navigate to="/definir-senha" replace />;
   }
 
   if (user.role !== "ADMIN") {

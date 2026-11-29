@@ -117,7 +117,7 @@ export async function removeCompanyMember(
   }
 
   const { error } = await supabaseAdmin
-    .from('MEMBRO_EMPRESA')
+    .from('membros_empresa')
     .delete()
     .eq('empresa_id', companyId)
     .eq('funcionario_id', memberId)

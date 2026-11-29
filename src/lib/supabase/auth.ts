@@ -213,21 +213,22 @@ export async function ConfirmOTP(accessToken: string, email: string) {
 export async function ConfirmResetPassword(newPassword: string) {
   const { data, error } = await supabase.auth.updateUser({
     password: newPassword,
-    data: { password_defined: true, status: 'ATIVO' },
+    data: { password_defined: true },
   });
   if (error) {
     throw new Error(error.message);
   }
-  if (data.user?.id) {
-    const { error: profileError } = await supabase
-      .from("perfis")
-      .update({ status: "ATIVO" })
-      .eq("id", data.user.id)
-      .eq("status", "PENDENTE");
-
-    if (profileError) {
-      throw new Error(profileError.message);
-    }
+  const activateResponse = await apiRequest<{
+    id: string;
+    activated: boolean;
+    status: string;
+  }>("/api/auth/activate-profile", {
+    method: "POST",
+  });
+  if (!activateResponse.ok) {
+    throw new Error(
+      activateResponse.message ?? "Não foi possível ativar sua conta.",
+    );
   }
   await supabase.auth.signOut({ scope: "others" });
   return data;
