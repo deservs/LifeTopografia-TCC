@@ -24,6 +24,20 @@ CREATE TABLE "public"."avaliacoes" (
 ALTER TABLE "public"."avaliacoes"
   ENABLE ROW LEVEL SECURITY;
 
+CREATE TABLE "public"."codigo_acesso" (
+  "id"          uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "user_id"     uuid                     NOT NULL DEFAULT gen_random_uuid(),
+  "codigo_hash" text                     NOT NULL DEFAULT ''::text,
+  "expira_em"   timestamp with time zone NOT NULL,
+  "tentativas"  integer                  NOT NULL DEFAULT 0,
+  "usado"       boolean                  NOT NULL DEFAULT false,
+  "criado_em"   timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "código_acesso_pkey" PRIMARY KEY (id)
+);
+
+ALTER TABLE "public"."codigo_acesso"
+  ENABLE ROW LEVEL SECURITY;
+
 CREATE TABLE "public"."conversas" (
   "id"              uuid                     NOT NULL DEFAULT gen_random_uuid(),
   "remetente_id"    uuid,
@@ -40,6 +54,7 @@ CREATE TABLE "public"."membros_empresa" (
   "empresa_id"     uuid,
   "funcionario_id" uuid,
   "created_at"     timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT "membros_empresa_empresa_funcionario_key" UNIQUE (empresa_id, funcionario_id),
   CONSTRAINT "membros_empresa_pkey" PRIMARY KEY (id)
 );
 
@@ -62,6 +77,20 @@ CREATE TABLE "public"."perfis" (
 );
 
 ALTER TABLE "public"."perfis"
+  ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE "public"."permissões_auxiliar" (
+  "visualizar_cadastro_users" boolean NOT NULL DEFAULT false,
+  "revisar_matricula_ocr"     boolean NOT NULL DEFAULT false,
+  "responder_chat"            boolean NOT NULL DEFAULT false,
+  "editar_inativar_users"     boolean NOT NULL DEFAULT false,
+  "acessar_baixar_arquivos"   boolean NOT NULL DEFAULT false,
+  "criar_editar_faq"          boolean NOT NULL,
+  "auxiliar_id"               uuid    NOT NULL,
+  CONSTRAINT "permissões_auxiliar_pkey" PRIMARY KEY (auxiliar_id)
+);
+
+ALTER TABLE "public"."permissões_auxiliar"
   ENABLE ROW LEVEL SECURITY;
 
 CREATE TABLE "public"."servicos" (
@@ -130,7 +159,7 @@ ALTER TABLE "public"."mensagens"
   ADD COLUMN "conteudo" text;
 
 ALTER TABLE "public"."mensagens"
-  ADD COLUMN "lida" boolean DEFAULT false;
+  ADD COLUMN "lida" boolean NOT NULL DEFAULT false;
 
 ALTER TABLE "public"."mensagens"
   ADD COLUMN "created_at" timestamp WITH time zone NOT NULL DEFAULT timezone('utc'::text, now());
@@ -164,6 +193,12 @@ ALTER TABLE "public"."perfis"
 ALTER TABLE "public"."perfis"
   ADD COLUMN "status" public.status_perfil_enum DEFAULT 'ATIVO'::public.status_perfil_enum;
 
+ALTER TABLE "public"."perfis"
+  ADD COLUMN "deleted_at" timestamp WITH time zone;
+
+ALTER TABLE "public"."perfis"
+  ADD COLUMN "mfa_ativo" boolean DEFAULT false;
+
 CREATE OR REPLACE FUNCTION public.handle_company_soft_delete()
   RETURNS TRIGGER
   LANGUAGE plpgsql
@@ -173,12 +208,12 @@ CREATE OR REPLACE FUNCTION public.handle_company_soft_delete()
 BEGIN
   -- Dispara apenas quando o status muda para 'EXCLUIDO'
   IF NEW.status = 'EXCLUIDO' AND (OLD.status IS DISTINCT FROM 'EXCLUIDO') THEN
-    -- Verifica se o perfil excluído é uma empresa (caso tipo_perfil seja EMPRESA/PESSOA_JURIDICA ou possua CNPJ)
-    IF NEW.tipo_perfil IN ('EMPRESA', 'PESSOA_JURIDICA') OR NEW.cnpj IS NOT NULL THEN
+    -- Verifica se o perfil excluído é uma empresa (tipo_perfil = 'EMPRESA' ou possui CNPJ)
+    IF NEW.tipo_perfil = 'EMPRESA' OR NEW.cnpj IS NOT NULL THEN
       UPDATE public.perfis
       SET status = 'EXCLUIDO'
       WHERE id IN (
-        SELECT membro_id
+        SELECT funcionario_id
         FROM public.membros_empresa
         WHERE empresa_id = NEW.id
       )
@@ -257,21 +292,20 @@ $function$;
 CREATE OR REPLACE FUNCTION public.trg_anonimizar_perfil()
   RETURNS TRIGGER
   LANGUAGE plpgsql
-  AS $function$
-BEGIN
+  AS $function$BEGIN
   -- Se o status mudar para EXCLUIDO, os dados são anonimizados (caminho sem volta)
   IF NEW.status = 'EXCLUIDO' AND OLD.status != 'EXCLUIDO' THEN
     NEW.nome_ou_razao := 'Usuário Excluído';
     NEW.email := 'excluido_' || NEW.id || '@sistema.com';
     NEW.cnpj := NULL;
     NEW.foto_url := NULL;
+    NEW.deleted_at := NOW();
   END IF;
   
   -- Se mudar para AFASTADO, a Trigger não faz nada com os dados.
   -- Eles ficam intactos na tabela para o Admin poder resgatar mudando para ATIVO depois.
   RETURN NEW; 
-END;
-$function$;
+END;$function$;
 
 CREATE OR REPLACE FUNCTION public.trg_protect_perfis_sensitive_columns()
   RETURNS TRIGGER
@@ -282,6 +316,7 @@ DECLARE
   jwt_role text;
 BEGIN
   jwt_role := coalesce(current_setting('request.jwt.claim.role', true), '');
+
   IF (current_user IN ('authenticated', 'anon') OR jwt_role IN ('authenticated', 'anon'))
      AND current_user <> 'service_role' THEN
     IF NEW.tipo_perfil IS DISTINCT FROM OLD.tipo_perfil
@@ -291,6 +326,7 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
   END IF;
+
   RETURN NEW;
 END;
 $function$;
@@ -302,7 +338,7 @@ CREATE OR REPLACE FUNCTION public.verify_user_password (
   RETURNS boolean
   LANGUAGE plpgsql
   SECURITY DEFINER
-  SET search_path TO 'public', 'extensions'
+  SET search_path TO 'public', 'auth', 'extensions'
   AS $function$
 DECLARE
   stored_hash text;
@@ -589,6 +625,14 @@ GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."avaliacoes" TO "service_role";
 
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."codigo_acesso" TO "anon", "authenticated";
+
+REVOKE ALL ON TABLE "public"."codigo_acesso" FROM "postgres";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."codigo_acesso" TO "postgres";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."codigo_acesso" TO "service_role";
+
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."conversas" TO "anon", "authenticated";
 
 REVOKE ALL ON TABLE "public"."conversas" FROM "postgres";
@@ -638,6 +682,14 @@ REVOKE ALL ON TABLE "public"."perfis" FROM "postgres";
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."perfis" TO "postgres";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."perfis" TO "service_role";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."permissões_auxiliar" TO "anon", "authenticated";
+
+REVOKE ALL ON TABLE "public"."permissões_auxiliar" FROM "postgres";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."permissões_auxiliar" TO "postgres";
+
+GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."permissões_auxiliar" TO "service_role";
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."servicos" TO "anon", "authenticated";
 

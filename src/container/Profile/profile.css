@@ -249,6 +249,7 @@
 }
 .profile-page button:disabled,
 .profile-page input:disabled,
+.profile-page select:disabled,
 .profile-dialog button:disabled,
 .profile-dialog input:disabled {
   opacity: 0.6;
@@ -861,6 +862,31 @@
   color: #171717;
   font-size: 0.75rem;
   line-height: 1.35;
+}
+.profile-helpers-load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #dca7a7;
+  border-radius: 8px;
+  text-align: center;
+}
+.profile-helpers-load-error .profile-text-button {
+  align-self: center;
+}
+.profile-helpers-scope-note {
+  margin-top: 2px;
+  color: #555;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.profile-helpers-dialog-actions {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
 }
 
 @media (max-width: 600px) {

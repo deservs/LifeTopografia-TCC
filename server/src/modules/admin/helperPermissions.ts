@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "../../Shared/database/banco.js";
 
-const PERMISSIONS_TABLE = "permissões_auxiliar";
+const PERMISSIONS_TABLE = "permissoes_auxiliar";
 
 export type HelperPermissions = {
   visualizar_cadastro_users: boolean;
@@ -20,16 +20,24 @@ export const DEFAULT_HELPER_PERMISSIONS: HelperPermissions = {
   criar_editar_faq: false,
 };
 
+export type HelperRulesRecord = {
+  id: string;
+  targetUserName?: string | null;
+  targetUserId: string | null;
+  targetUserDocument?: string | null;
+  permissions: HelperPermissions;
+};
+
 export type HelperWithPermissionsRecord = {
   id: string;
   name: string;
   email: string;
   status: "ATIVO" | "PENDENTE" | "AFASTADO" | "EXCLUIDO";
-  permissions: HelperPermissions;
+  rules: HelperRulesRecord[];
 };
 
 const PERMISSION_SELECT_COLUMNS =
-  "auxiliar_id, visualizar_cadastro_users, revisar_matricula_ocr, responder_chat, editar_inativar_users, acessar_baixar_arquivos, criar_editar_faq";
+  "id,target_user_id,auxiliar_id, visualizar_cadastro_users, revisar_matricula_ocr, responder_chat, editar_inativar_users, acessar_baixar_arquivos, criar_editar_faq";
 
 function normalizePermissions(
   row?: Partial<Record<keyof HelperPermissions, unknown>> | null,
@@ -58,7 +66,33 @@ function normalizeHelperStatus(
   return "ATIVO";
 }
 
-export async function getOwnHelperPermissions(userId: string): Promise<
+async function isAuthorizedHelper(
+  userId: string,
+): Promise<
+  | { ok: true; authorized: boolean }
+  | { ok: false; code: string; message: string }
+> {
+  const { data: authorizedHelper, error: authError } = await supabaseAdmin
+    .from("funcionario_autorizado")
+    .select("id")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (authError) {
+    console.error("Erro ao verificar se o auxiliar é autorizado:", authError);
+    return {
+      ok: false,
+      code: "HELPER_PERMISSIONS_FETCH_FAILED",
+      message: "Não foi possível consultar as permissões do auxiliar.",
+    };
+  }
+
+  return { ok: true, authorized: Boolean(authorizedHelper) };
+}
+
+export async function getOwnHelperPermissions(
+  userId: string,
+): Promise<
   | { ok: true; data: HelperPermissions | null }
   | { ok: false; code: string; message: string }
 > {
@@ -85,11 +119,19 @@ export async function getOwnHelperPermissions(userId: string): Promise<
     return { ok: true, data: null };
   }
 
+  const authorizedResult = await isAuthorizedHelper(userId);
+  if (!authorizedResult.ok) {
+    return authorizedResult;
+  }
+
+  if (!authorizedResult.authorized) {
+    return { ok: true, data: null };
+  }
+
   const { data: permRow, error: permError } = await supabaseAdmin
     .from(PERMISSIONS_TABLE)
     .select(PERMISSION_SELECT_COLUMNS)
-    .eq("auxiliar_id", userId)
-    .maybeSingle();
+    .eq("auxiliar_id", userId);
 
   if (permError) {
     console.error("Erro ao buscar permissões do auxiliar:", permError);
@@ -99,10 +141,24 @@ export async function getOwnHelperPermissions(userId: string): Promise<
       message: "Não foi possível consultar as permissões do auxiliar.",
     };
   }
-
+  const mergedPermissions = (permRow ?? []).reduce<HelperPermissions>(
+    (acc, row) => ({
+      visualizar_cadastro_users:
+        acc.visualizar_cadastro_users || Boolean(row.visualizar_cadastro_users),
+      revisar_matricula_ocr:
+        acc.revisar_matricula_ocr || Boolean(row.revisar_matricula_ocr),
+      responder_chat: acc.responder_chat || Boolean(row.responder_chat),
+      editar_inativar_users:
+        acc.editar_inativar_users || Boolean(row.editar_inativar_users),
+      acessar_baixar_arquivos:
+        acc.acessar_baixar_arquivos || Boolean(row.acessar_baixar_arquivos),
+      criar_editar_faq: acc.criar_editar_faq || Boolean(row.criar_editar_faq),
+    }),
+    { ...DEFAULT_HELPER_PERMISSIONS },
+  );
   return {
     ok: true,
-    data: normalizePermissions(permRow),
+    data: normalizePermissions(mergedPermissions),
   };
 }
 
@@ -122,13 +178,18 @@ export async function canManageFaq(userId: string): Promise<boolean> {
   }
 
   if (perfil.tipo_perfil === "AUXILIAR") {
+    const authResult = await isAuthorizedHelper(userId);
+    if (!authResult.ok || !authResult.authorized) {
+      return false;
+    }
     const { data: perm, error: permError } = await supabaseAdmin
       .from(PERMISSIONS_TABLE)
       .select("criar_editar_faq")
       .eq("auxiliar_id", userId)
-      .maybeSingle();
+      .eq("criar_editar_faq", true)
+      .limit(1);
 
-    return Boolean(!permError && perm?.criar_editar_faq === true);
+    return Boolean(!permError && perm && perm.length > 0);
   }
 
   return false;
@@ -154,48 +215,121 @@ export async function listHelpersWithPermissions(): Promise<
     };
   }
 
-  const helperRows = rows ?? [];
+  const allHelperRows = rows ?? [];
+  if (allHelperRows.length === 0) {
+    return {
+      ok: true,
+      data: [],
+    };
+  }
+  const allHelperIds = allHelperRows.map((row) => row.id);
+  const { data: authRows, error: authError } = await supabaseAdmin
+    .from("funcionario_autorizado")
+    .select("id")
+    .in("id", allHelperIds);
+  if (authError) {
+    console.error("Erro ao listar ajudantes autorizados:", authError);
+    return {
+      ok: false,
+      code: "HELPERS_LIST_FAILED",
+      message: "Não foi possível consultar os ajudantes autorizados.",
+    };
+  }
+  const authorizedIds = new Set(authRows?.map((row) => row.id) ?? []);
+  const helperRows = allHelperRows.filter((row) => authorizedIds.has(row.id));
+
+  if (!helperRows || helperRows.length === 0) {
+    return {
+      ok: true,
+      data: [],
+    };
+  }
+
   const helperIds = helperRows.map((row) => row.id);
-  const permByHelperId = new Map<string, HelperPermissions>();
 
-  if (helperIds.length > 0) {
-    const { data: permRows, error: permError } = await supabaseAdmin
-      .from(PERMISSIONS_TABLE)
-      .select(PERMISSION_SELECT_COLUMNS)
-      .in("auxiliar_id", helperIds);
+  const { data: permRows, error: permError } = await supabaseAdmin
+    .from(PERMISSIONS_TABLE)
+    .select(PERMISSION_SELECT_COLUMNS)
+    .in("auxiliar_id", helperIds);
 
-    if (permError) {
-      console.error("Erro ao listar permissões dos ajudantes:", permError);
+  if (permError) {
+    console.error("Erro ao listar permissões dos ajudantes:", permError);
+    return {
+      ok: false,
+      code: "HELPER_PERMISSIONS_FETCH_FAILED",
+      message: "Não foi possível consultar as permissões dos ajudantes.",
+    };
+  }
+
+  const allPermRows = permRows ?? [];
+
+  const targetUserIds = Array.from(
+    new Set(
+      allPermRows
+        .map((r) => r.target_user_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  const targetUserMap = new Map<
+    string,
+    { name: string | null; document: string | null }
+  >();
+
+  if (targetUserIds.length > 0) {
+    const { data: targetUsers, error: targetUserError } = await supabaseAdmin
+      .from("perfis")
+      .select("id, nome_ou_razao, cnpj, email")
+      .in("id", targetUserIds);
+
+    if (targetUserError) {
+      console.error("Erro ao buscar usuários alvo:", targetUserError);
       return {
         ok: false,
         code: "HELPER_PERMISSIONS_FETCH_FAILED",
-        message: "Não foi possível consultar as permissões dos ajudantes.",
+        message: "Não foi possível consultar os usuários alvo das permissões.",
       };
     }
-
-    for (const permRow of permRows ?? []) {
-      if (!permRow.auxiliar_id) continue;
-      permByHelperId.set(permRow.auxiliar_id, normalizePermissions(permRow));
+    for (const tp of targetUsers ?? []) {
+      targetUserMap.set(tp.id, {
+        name: tp.nome_ou_razao ?? null,
+        document: tp.cnpj ?? tp.email ?? null,
+      });
     }
   }
-
+  const ruleesByHelperId = new Map<string, HelperRulesRecord[]>();
+  for (const permRow of allPermRows) {
+    if (!permRow.auxiliar_id) continue;
+    const targetUserInfo = permRow.target_user_id
+      ? targetUserMap.get(permRow.target_user_id)
+      : undefined;
+    const rule: HelperRulesRecord = {
+      id: permRow.id,
+      targetUserId: permRow.target_user_id ?? null,
+      targetUserName: targetUserInfo?.name ?? null,
+      targetUserDocument: targetUserInfo?.document ?? null,
+      permissions: normalizePermissions(permRow),
+    };
+    const currentRules = ruleesByHelperId.get(permRow.auxiliar_id) ?? [];
+    currentRules.push(rule);
+    ruleesByHelperId.set(permRow.auxiliar_id, currentRules);
+  }
   const helpers: HelperWithPermissionsRecord[] = helperRows.map((row) => ({
     id: row.id,
-    name: row.nome_ou_razao ?? "Ajudante sem nome",
-    email: row.email ?? "",
+    name: row.nome_ou_razao,
+    email: row.email,
     status: normalizeHelperStatus(row.status),
-    permissions:
-      permByHelperId.get(row.id) ?? { ...DEFAULT_HELPER_PERMISSIONS },
+    rules: ruleesByHelperId.get(row.id) ?? [],
   }));
-
   return { ok: true, data: helpers };
 }
 
 export async function upsertHelperPermissions(
   auxiliarId: string,
   permissions: HelperPermissions,
+  targetUserId?: string | null,
 ): Promise<
-  | { ok: true; data: HelperPermissions }
+  | { ok: true; data: HelperRulesRecord[] }
   | { ok: false; httpStatus: 404 | 500; code: string; message: string }
 > {
   const { data: perfil, error: perfilError } = await supabaseAdmin
@@ -223,33 +357,273 @@ export async function upsertHelperPermissions(
       message: "Ajudante não encontrado.",
     };
   }
-
-  const normalized = normalizePermissions(permissions);
-
-  const { data: saved, error: upsertError } = await supabaseAdmin
-    .from(PERMISSIONS_TABLE)
-    .upsert(
-      {
-        auxiliar_id: auxiliarId,
-        ...normalized,
-      },
-      { onConflict: "auxiliar_id" },
-    )
-    .select(PERMISSION_SELECT_COLUMNS)
-    .single();
-
-  if (upsertError || !saved) {
-    console.error("Erro ao salvar permissões do ajudante:", upsertError);
+  const authorizedResult = await isAuthorizedHelper(auxiliarId);
+  if (!authorizedResult.ok) {
     return {
       ok: false,
       httpStatus: 500,
       code: "HELPER_PERMISSIONS_SAVE_FAILED",
-      message: "Não foi possível salvar as permissões do ajudante.",
+      message: "Não foi possível validar o ajudante informado.",
+    };
+  }
+  if (!authorizedResult.authorized) {
+    return {
+      ok: false,
+      httpStatus: 404,
+      code: "HELPER_NOT_AUTHORIZED",
+      message: "O ajudante informado não está autorizado.",
+    };
+  }
+  const normalizedTargetId = targetUserId ?? null;
+  if (normalizedTargetId) {
+    const { data: existingUser, error: existingUserError } = await supabaseAdmin
+      .from("perfis")
+      .select("id")
+      .eq("id", normalizedTargetId)
+      .neq("status", "EXCLUIDO")
+      .maybeSingle();
+
+    if (existingUserError) {
+      console.error("Erro ao verificar usuário alvo:", existingUserError);
+      return {
+        ok: false,
+        httpStatus: 500,
+        code: "HELPER_PERMISSIONS_SAVE_FAILED",
+        message: "Não foi possível validar o usuário alvo informado.",
+      };
+    }
+    if (!existingUser) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        code: "TARGET_USER_NOT_FOUND",
+        message: "Usuário alvo não encontrado.",
+      };
+    }
+  }
+
+  const normalized = normalizePermissions(permissions);
+
+  let existingQuery = supabaseAdmin
+  .from(PERMISSIONS_TABLE)
+  .select("id")
+  .eq("auxiliar_id", auxiliarId);
+
+  existingQuery = normalizedTargetId === null ? existingQuery.is("target_user_id", null) : existingQuery.eq("target_user_id", normalizedTargetId);
+
+  const { data: existingRow, error: existingError } = await existingQuery.maybeSingle();
+
+  if (existingError) {
+    console.error("Erro ao verificar permissões existentes:", existingError);
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_PERMISSIONS_SAVE_FAILED",
+      message: "Não foi possível verificar as permissões existentes.",
+    };
+  }
+  if (existingRow) {
+    const { error: updateError } = await supabaseAdmin
+      .from(PERMISSIONS_TABLE)
+      .update(normalized)
+      .eq("id", existingRow.id);
+
+    if (updateError) {
+      console.error("Erro ao atualizar permissões existentes:", updateError);
+      return {
+        ok: false,
+        httpStatus: 500,
+        code: "HELPER_PERMISSIONS_SAVE_FAILED",
+        message: "Não foi possível atualizar as permissões existentes.",
+      };
+    }
+  }else {
+    const { error: insertError } = await supabaseAdmin
+      .from(PERMISSIONS_TABLE)
+      .insert({
+        auxiliar_id: auxiliarId,
+        target_user_id: normalizedTargetId,
+        ...normalized,
+      });
+
+    if (insertError) {
+      console.error("Erro ao inserir novas permissões:", insertError);
+      return {
+        ok: false,
+        httpStatus: 500,
+        code: "HELPER_PERMISSIONS_SAVE_FAILED",
+        message: "Não foi possível inserir as novas permissões.",
+      };
+    }
+  }
+  const changes = await listHelpersWithPermissions();
+  if (!changes.ok) {
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_PERMISSIONS_SAVE_FAILED",
+      message: "Não foi possível atualizar as permissões do ajudante.",
+    };
+  }
+  const saved = changes.data.find((h) => h.id === auxiliarId);
+  if (!saved) {
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_PERMISSIONS_SAVE_FAILED",
+      message: "Não foi possível atualizar as permissões do ajudante.",
+    };
+  }
+  return {
+    ok: true,
+    data: saved.rules,
+  };
+}
+
+export async function deleteHelperRule(
+  auxiliarId: string,
+  ruleId: string,
+): Promise<
+  | { ok: true; data: { id: string; removed: true } }
+  | { ok: false; httpStatus: 404 | 500; code: string; message: string }
+> {
+  const { data, error } = await supabaseAdmin
+    .from(PERMISSIONS_TABLE)
+    .delete()
+    .eq("id", ruleId)
+    .eq("auxiliar_id", auxiliarId)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    console.error("Erro ao excluir regra de permissão do ajudante:", error);
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_RULE_DELETE_FAILED",
+      message: "Não foi possível excluir a regra de permissão.",
+    };
+  }
+
+  if (!data) {
+    return {
+      ok: false,
+      httpStatus: 404,
+      code: "HELPER_RULE_NOT_FOUND",
+      message: "Regra de permissão não encontrada.",
     };
   }
 
   return {
     ok: true,
-    data: normalizePermissions(saved),
+    data: { id: ruleId, removed: true },
+  };
+}
+
+export async function removeHelper(
+  auxiliarId: string,
+): Promise<
+  | { ok: true; data: { id: string; removed: true } }
+  | { ok: false; httpStatus: 404 | 500; code: string; message: string }
+> {
+  const { data: perfil, error: perfilError } = await supabaseAdmin
+    .from("perfis")
+    .select("id")
+    .eq("id", auxiliarId)
+    .eq("tipo_perfil", "AUXILIAR")
+    .neq("status", "EXCLUIDO")
+    .maybeSingle();
+
+  if (perfilError) {
+    console.error("Erro ao verificar ajudante para remoção:", perfilError);
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_REMOVE_FAILED",
+      message: "Não foi possível validar o ajudante informado.",
+    };
+  }
+
+  if (!perfil) {
+    return {
+      ok: false,
+      httpStatus: 404,
+      code: "HELPER_NOT_FOUND",
+      message: "Ajudante não encontrado.",
+    };
+  }
+
+  const { error: permError } = await supabaseAdmin
+    .from(PERMISSIONS_TABLE)
+    .delete()
+    .eq("auxiliar_id", auxiliarId);
+
+  if (permError) {
+    console.error("Erro ao remover permissões do ajudante:", permError);
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_REMOVE_FAILED",
+      message: "Não foi possível remover as permissões do ajudante.",
+    };
+  }
+
+  const { error: authTableError } = await supabaseAdmin
+    .from("funcionario_autorizado")
+    .delete()
+    .eq("id", auxiliarId);
+
+  if (authTableError) {
+    console.error(
+      "Erro ao remover ajudante de funcionario_autorizado:",
+      authTableError,
+    );
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_REMOVE_FAILED",
+      message: "Não foi possível remover a autorização do ajudante.",
+    };
+  }
+
+  const { error: updatePerfilError } = await supabaseAdmin
+    .from("perfis")
+    .update({ status: "EXCLUIDO" })
+    .eq("id", auxiliarId)
+    .eq("tipo_perfil", "AUXILIAR");
+
+  if (updatePerfilError) {
+    console.error("Erro ao marcar ajudante como excluído:", updatePerfilError);
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_REMOVE_FAILED",
+      message: "Não foi possível marcar o ajudante como excluído.",
+    };
+  }
+
+  const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(
+    auxiliarId,
+    {
+      email: `deleted_${auxiliarId}_${Date.now()}@anon.lifetopografia.local`,
+      email_confirm: true,
+      ban_duration: "876000h",
+      user_metadata: { deleted_at: new Date().toISOString() },
+    },
+  );
+
+  if (authError) {
+    console.error("Erro ao revogar acesso do ajudante no Auth:", authError);
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: "HELPER_REMOVE_FAILED",
+      message: "Não foi possível revogar o acesso do ajudante.",
+    };
+  }
+
+  return {
+    ok: true,
+    data: { id: auxiliarId, removed: true },
   };
 }

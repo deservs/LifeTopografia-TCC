@@ -34,6 +34,7 @@ import {
   type ConversaRow,
   type EnrichedConversa,
   type MensagemRow,
+  type RemetenteLado,
   type StatusProjeto,
 } from "./chat.service";
 import "./chat.css";
@@ -1668,16 +1669,36 @@ export default function Chat() {
                     )}
 
                     {messages.map((msg) => {
-                      const isSentByClient =
-                        msg.remetente_id === activeClientOwnerId;
-                      const isUser = isStaff ? !isSentByClient : isSentByClient;
-                      const senderName = isUser
-                        ? isStaff
-                          ? user?.name || "Life Topografia (Equipe)"
-                          : user?.name || "Você"
-                        : isStaff
-                          ? activeSelection?.client.clientName || "Cliente"
-                          : "Life Topografia (Atendimento Técnico)";
+                      const senderSide: RemetenteLado =
+                        msg.remetente_lado ??
+                        (msg.remetente_id === user?.id
+                          ? isStaff
+                            ? "EQUIPE_LIFE"
+                            : "CLIENTE"
+                          : msg.remetente_id === activeClientOwnerId
+                            ? "CLIENTE"
+                            : "EQUIPE_LIFE");
+                      const isUser = isStaff
+                        ? senderSide === "EQUIPE_LIFE"
+                        : senderSide === "CLIENTE";
+                      const resolvedSenderName =
+                        msg.remetente_nome?.trim() || "";
+                      const senderName = isStaff
+                        ? senderSide === "EQUIPE_LIFE"
+                          ? resolvedSenderName ||
+                            user?.name ||
+                            "Life Topografia (Equipe)"
+                          : resolvedSenderName ||
+                            activeSelection?.client.clientName ||
+                            "Cliente"
+                        : senderSide === "CLIENTE"
+                          ? resolvedSenderName ||
+                            (msg.remetente_id === user?.id
+                              ? user?.name || "Você"
+                              : "Empresa")
+                          : resolvedSenderName
+                            ? `${resolvedSenderName} • Atendimento Técnico`
+                            : "Life Topografia (Atendimento Técnico)";
                       const timeLabel = formatMessageTime(msg.created_at);
 
                       const filePayload =

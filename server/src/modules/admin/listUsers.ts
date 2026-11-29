@@ -80,7 +80,7 @@ export async function listAdminUsers(
   params: AdminUsersListParams,
 ): Promise<AdminUsersResponse> {
   const page = Math.max(1, params.page)
-  const limit = Math.min(50, Math.max(1, params.limit))
+  const limit = Math.min(100, Math.max(1, params.limit))
   const from = (page - 1) * limit
   const to = from + limit - 1
 

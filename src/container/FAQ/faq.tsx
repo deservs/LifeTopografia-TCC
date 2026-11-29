@@ -230,9 +230,6 @@ export default function FAQ() {
             <header className="faq-card-header">
               <div className="faq-card-header-info">
                 <h2>Perguntas Frequentes (FAQ) – Life Topografia</h2>
-                <span className="faq-card-count">
-                  {visibleFaq.length} de {faqItems.length} perguntas
-                </span>
               </div>
             </header>
 
