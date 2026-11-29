@@ -201,6 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [syncSession]);
 
   const refreshProfile = useCallback(async (): Promise<UserProfile | null> => {
+    const currentEpoch = ++authEpochRef.current;
     const activeSession =
       sessionRef.current ?? (await supabase.auth.getSession()).data.session;
 
@@ -210,7 +211,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const loadedProfile = await loadProfile(activeSession.user, true);
-    if (!mountedRef.current) return loadedProfile;
+    if (!mountedRef.current || authEpochRef.current !== currentEpoch) {
+      return loadedProfile;
+    }
 
     if (!loadedProfile) {
       setUser(null);

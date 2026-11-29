@@ -11,7 +11,7 @@ const PasswordInput = lazy(
 );
 
 export const DefinirSenha = () => {
-  const { user, status } = useAuth();
+  const { user, status, refreshProfile, signOut } = useAuth();
   const [novaSenha, setNovaSenha] = useState("");
   const [confirmarSenha, setConfirmarSenha] = useState("");
   const [formError, setFormError] = useState("");
@@ -75,6 +75,7 @@ export const DefinirSenha = () => {
     setIsSubmitting(true);
     try {
       await ConfirmResetPassword(novaSenha);
+      await refreshProfile();
       navigate("/", { replace: true });
     } catch (error) {
       console.error("Erro ao definir a senha:", error);
@@ -91,6 +92,19 @@ export const DefinirSenha = () => {
       }
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await signOut("local");
+    } catch (error) {
+      console.error("Erro ao encerrar sessão ao cancelar definição de senha:", error);
+    } finally {
+      setIsSubmitting(false);
+      navigate("/login", { replace: true });
     }
   };
 
@@ -232,6 +246,7 @@ export const DefinirSenha = () => {
                 disabled={isSubmitting}
                 type="button"
                 className="definir-senha-cancel"
+                onClick={() => void handleCancel()}
               >
                 Cancelar
               </button>

@@ -1038,6 +1038,47 @@ app.patch(
     }
   },
 );
+
+app.post(
+  "/api/auth/activate-profile",
+  { preHandler: [getUserFromRequest] },
+  async (request, reply) => {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from("perfis")
+        .update({ status: "ATIVO" })
+        .eq("id", request.user.id)
+        .eq("status", "PENDENTE")
+        .select("id, status")
+        .maybeSingle();
+
+      if (error) {
+        request.log.error(error, "Erro ao ativar perfil pendente:");
+        return reply.code(500).send({
+          ok: false,
+          code: "PROFILE_ACTIVATE_FAILED",
+          message: "Não foi possível ativar o perfil.",
+        });
+      }
+
+      return reply.code(200).send({
+        ok: true,
+        data: {
+          id: request.user.id,
+          activated: Boolean(data),
+          status: data?.status ?? "ATIVO",
+        },
+      });
+    } catch (error) {
+      request.log.error(error, "Erro ao ativar perfil pendente:");
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
+  },
+);
 app.post(
   "/api/chat/conversas/:id/mensagens",
   { preHandler: [getUserFromRequest] },
@@ -2333,10 +2374,14 @@ app.post(
           fieldErrors: parsedBody.error.flatten().fieldErrors,
         });
       }
+      const redirectUrl = `${env.FRONTEND_URL.replace(/\/$/, "")}/definir-senha`;
       const { data: inviteUser, error: inviteError } =
         await supabaseAdmin.auth.admin.inviteUserByEmail(
           parsedBody.data.email,
-          { data: { nome_ou_razao: parsedBody.data.name } },
+          {
+            redirectTo: redirectUrl,
+            data: { nome_ou_razao: parsedBody.data.name },
+          },
         );
       if (inviteError || !inviteUser?.user) {
         request.log.error(inviteError, "Erro ao criar novo ajudante:");

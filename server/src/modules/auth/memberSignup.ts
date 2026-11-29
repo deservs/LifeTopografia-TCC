@@ -22,7 +22,7 @@ export async function MemberSignUp(
   nome: string,
   company_id: string,
 ): Promise<MemberSignUpResponse> {
-  const redirectUrl = `${env.FRONTEND_URL.replace(/\/$/, '')}/login`
+  const redirectUrl = `${env.FRONTEND_URL.replace(/\/$/, '')}/definir-senha`
 
   const { data, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
     redirectTo: redirectUrl,

@@ -36,6 +36,11 @@ export type HelperWithPermissionsRecord = {
   rules: HelperRulesRecord[];
 };
 
+export type HelperPermissionScope =
+  | { allowed: false }
+  | { allowed: true; isGlobal: true; allowedTargetIds: string[] }
+  | { allowed: true; isGlobal: false; allowedTargetIds: string[] };
+
 const PERMISSION_SELECT_COLUMNS =
   "id,target_user_id,auxiliar_id, visualizar_cadastro_users, revisar_matricula_ocr, responder_chat, editar_inativar_users, acessar_baixar_arquivos, criar_editar_faq";
 
@@ -88,6 +93,106 @@ async function isAuthorizedHelper(
   }
 
   return { ok: true, authorized: Boolean(authorizedHelper) };
+}
+
+export async function resolveHelperPermissionScope(
+  userId: string,
+  permissionKey: keyof HelperPermissions,
+): Promise<
+  | { ok: true; scope: HelperPermissionScope }
+  | { ok: false; code: string; message: string }
+> {
+  const { data: perfil, error: perfilError } = await supabaseAdmin
+    .from("perfis")
+    .select("tipo_perfil, status")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (perfilError) {
+    console.error("Erro ao verificar perfil do auxiliar:", perfilError);
+    return {
+      ok: false,
+      code: "HELPER_PERMISSIONS_FETCH_FAILED",
+      message: "Não foi possível consultar as permissões do auxiliar.",
+    };
+  }
+
+  const normalizedStatus =
+    typeof perfil?.status === "string"
+      ? perfil.status.trim().toUpperCase()
+      : null;
+
+  if (
+    !perfil ||
+    perfil.tipo_perfil !== "AUXILIAR" ||
+    normalizedStatus !== "ATIVO"
+  ) {
+    return { ok: true, scope: { allowed: false } };
+  }
+
+  const authorizedResult = await isAuthorizedHelper(userId);
+  if (!authorizedResult.ok) {
+    return authorizedResult;
+  }
+
+  if (!authorizedResult.authorized) {
+    return { ok: true, scope: { allowed: false } };
+  }
+
+  const { data: permRows, error: permError } = await supabaseAdmin
+    .from(PERMISSIONS_TABLE)
+    .select("target_user_id")
+    .eq("auxiliar_id", userId)
+    .eq(permissionKey, true);
+
+  if (permError) {
+    console.error("Erro ao consultar escopo de permissão do auxiliar:", permError);
+    return {
+      ok: false,
+      code: "HELPER_PERMISSIONS_FETCH_FAILED",
+      message: "Não foi possível consultar as permissões do auxiliar.",
+    };
+  }
+
+  const rows = permRows ?? [];
+  if (rows.length === 0) {
+    return { ok: true, scope: { allowed: false } };
+  }
+
+  if (rows.some((row) => row.target_user_id === null)) {
+    return {
+      ok: true,
+      scope: { allowed: true, isGlobal: true, allowedTargetIds: [] },
+    };
+  }
+
+  const allowedTargetIds = Array.from(
+    new Set(
+      rows
+        .map((row) => row.target_user_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  );
+
+  if (allowedTargetIds.length === 0) {
+    return { ok: true, scope: { allowed: false } };
+  }
+
+  return {
+    ok: true,
+    scope: { allowed: true, isGlobal: false, allowedTargetIds },
+  };
+}
+
+export function isConversationInHelperScope(
+  scope: Extract<HelperPermissionScope, { allowed: true }>,
+  conversa: { remetente_id: string; destinatario_id: string },
+): boolean {
+  if (scope.isGlobal) return true;
+  return (
+    scope.allowedTargetIds.includes(conversa.remetente_id) ||
+    scope.allowedTargetIds.includes(conversa.destinatario_id)
+  );
 }
 
 export async function getOwnHelperPermissions(
