@@ -17,7 +17,6 @@ const Cadastrar = lazy(() => import("./container/Auth/cadastrar"));
 const DefinirSenha = lazy(() => import("./container/Auth/definirSenha"));
 const Login = lazy(() => import("./container/Auth/login"));
 
-const Pagamento = lazy(() => import("./components/Pop-Up/Pagamento/pagamento"));
 const Services = lazy(() => import("./container/Services/services"));
 const Profile = lazy(() => import("./container/Profile/profile"));
 const Teste = lazy(() => import("./container/Enviar-arquivos/enviar_arquivos"));
@@ -83,7 +82,10 @@ function App() {
               <Route element={<ProtectedRoute />}>
                 <Route path="/perfil" element={<Profile />} />
                 <Route path="/chat" element={<Chat />} />
-                <Route path="/pagamento" element={<Pagamento />} />
+                <Route
+                  path="/pagamento"
+                  element={<Navigate to="/chat" replace />}
+                />
                 <Route path="/definir-senha" element={<DefinirSenha />} />
               </Route>
 

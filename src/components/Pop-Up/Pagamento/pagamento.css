@@ -224,6 +224,15 @@
   letter-spacing: 0.06em;
 }
 
+.mp-service-title {
+  margin: 0 0 6px;
+  color: #ffffff;
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
 .mp-service-description {
   margin: 0;
   color: #e2e8f0;
@@ -639,6 +648,29 @@
   margin: 0;
   color: #fca5a5;
   font-size: 0.8rem;
+}
+
+.mp-error-tip {
+  width: 100%;
+  max-width: 48ch;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.mp-error-tip strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #fef3c7;
+}
+
+.mp-error-tip p {
+  margin: 0;
 }
 
 .mp-error-code code {

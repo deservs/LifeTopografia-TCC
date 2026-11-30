@@ -1333,6 +1333,11 @@
   background-color: #dcfce7;
 }
 
+.budget-status-badge.status-paid {
+  color: #0369a1;
+  background-color: #e0f2fe;
+}
+
 .budget-status-badge.status-rejected {
   color: #b91c1c;
   background-color: #fee2e2;
@@ -1444,6 +1449,10 @@
 
 .MercadoPago-pay-button {
   display: block;
+  width: 100%;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
   text-align: center;
   background-color: #00c724;
   color: #ffffff;
@@ -1459,9 +1468,35 @@
     transform 0.15s ease;
 }
 
-.MercadoPago-pay-button:hover {
+.MercadoPago-pay-button:hover:not(:disabled) {
   background-color: #00b020;
   transform: translateY(-1px);
+}
+
+.MercadoPago-pay-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.MercadoPago-paid-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.MercadoPago-paid-notice.is-confirmed {
+  background-color: #dcfce7;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.MercadoPago-paid-notice.is-waiting {
+  background-color: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
 }
 
 /* =========================================================
