@@ -27,8 +27,7 @@ type PaymentOnError = NonNullable<PaymentComponentProps["onError"]>;
 
 const MP_PUBLIC_KEY = (
   import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY ||
-  import.meta.env.VITE_MP_PUBLIC_KEY ||
-  ""
+  import.meta.env.VITE_MP_PUBLIC_KEY
 ).trim();
 
 const isPublicKeyConfigured =

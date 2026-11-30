@@ -54,7 +54,7 @@ export type CheckProposalPaymentStatusResult =
       message: string;
     };
 
-function getMercadoPagoPaymentClient(): Payment {
+function getMercadoPagoAccessToken(): string {
   const accessToken = env.MERCADO_PAGO_ACCESS_TOKEN?.trim();
   if (!accessToken) {
     throw new ChatDomainError(
@@ -63,8 +63,106 @@ function getMercadoPagoPaymentClient(): Payment {
       503,
     );
   }
+  return accessToken;
+}
+
+function getMercadoPagoPaymentClient(accessToken = getMercadoPagoAccessToken()): Payment {
   const client = new MercadoPagoConfig({ accessToken });
   return new Payment(client);
+}
+
+function getTokenPrefix(token: string): "TEST-" | "APP_USR-" | "CUSTOM" {
+  if (token.startsWith("TEST-")) return "TEST-";
+  if (token.startsWith("APP_USR-")) return "APP_USR-";
+  return "CUSTOM";
+}
+
+function isMercadoPagoSandbox(accessToken: string): boolean {
+  return accessToken.startsWith("TEST-") || env.MERCADO_PAGO_SANDBOX === "true";
+}
+
+function resolvePayerEmailForMercadoPago(
+  rawEmail: string,
+  userId: string,
+  accessToken: string,
+): string {
+  if (!isMercadoPagoSandbox(accessToken)) {
+    return rawEmail;
+  }
+
+  if (rawEmail.toLowerCase().endsWith("@testuser.com")) {
+    return rawEmail;
+  }
+
+  const configuredTestEmail = env.MERCADO_PAGO_TEST_PAYER_EMAIL?.trim();
+  if (configuredTestEmail) {
+    return configuredTestEmail;
+  }
+
+  const safeSuffix = userId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "buyer";
+  return `test_payer_${safeSuffix}@testuser.com`;
+}
+
+function extractMercadoPagoErrorDetails(
+  err: unknown,
+  context: { operation: string; tokenPrefix: string; sandbox: boolean },
+  fallbackMessage: string,
+): string {
+  const record = asRecord(err);
+  const status = typeof record.status === "number" ? record.status : undefined;
+  const errorCode =
+    typeof record.error === "string" && record.error.trim().length > 0
+      ? record.error.trim()
+      : undefined;
+  const rawMessage =
+    typeof record.message === "string" && record.message.trim().length > 0
+      ? record.message.trim()
+      : err instanceof Error && err.message.trim().length > 0
+        ? err.message.trim()
+        : undefined;
+  const causes = Array.isArray(record.causes)
+    ? record.causes
+    : record.cause !== undefined
+      ? [record.cause]
+      : undefined;
+
+  console.error("[MercadoPago]", {
+    operation: context.operation,
+    tokenPrefix: context.tokenPrefix,
+    sandbox: context.sandbox,
+    status,
+    error: errorCode,
+    message: rawMessage,
+    causes,
+  });
+
+  const baseMessage = rawMessage ?? errorCode ?? fallbackMessage;
+  const details: string[] = [];
+  if (status !== undefined) {
+    details.push(`status ${status}`);
+  }
+  if (errorCode && errorCode !== baseMessage) {
+    details.push(errorCode);
+  }
+  if (causes && causes.length > 0) {
+    const serializedCauses = causes
+      .map((cause) => {
+        if (typeof cause === "string") return cause;
+        const causeObj = asRecord(cause);
+        const code = causeObj.code !== undefined ? String(causeObj.code) : "";
+        const desc =
+          typeof causeObj.description === "string" ? causeObj.description : "";
+        if (code && desc) return `${code}: ${desc}`;
+        return desc || code || JSON.stringify(cause);
+      })
+      .filter(Boolean)
+      .join("; ");
+    if (serializedCauses) {
+      details.push(`causes: ${serializedCauses}`);
+    }
+  }
+
+  return details.length > 0 ? `${baseMessage} (${details.join(" | ")})` : baseMessage;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -209,16 +307,25 @@ export async function processProposalPayment(input: {
     readOptionalString(form, "payment_method_id") ??
     (isPixFlow ? "pix" : undefined);
 
-  const payerEmail =
+  const rawPayerEmail =
     readOptionalString(formPayer, "email") ?? input.userEmail?.trim();
 
-  if (!payerEmail) {
+  if (!rawPayerEmail) {
     throw new ChatDomainError(
       "PAYER_EMAIL_REQUIRED",
       "Informe o e-mail do pagador para concluir o pagamento.",
       400,
     );
   }
+
+  const accessToken = getMercadoPagoAccessToken();
+  const tokenPrefix = getTokenPrefix(accessToken);
+  const sandbox = isMercadoPagoSandbox(accessToken);
+  const mpPayerEmail = resolvePayerEmailForMercadoPago(
+    rawPayerEmail,
+    input.userId,
+    accessToken,
+  );
 
   const idNumber = readOptionalString(formIdentification, "number");
   const idType = readOptionalString(formIdentification, "type");
@@ -241,7 +348,7 @@ export async function processProposalPayment(input: {
     ...(installments ? { installments } : {}),
     ...(issuerId ? { issuer_id: issuerId } : {}),
     payer: {
-      email: payerEmail,
+      email: mpPayerEmail,
       ...(readOptionalString(formPayer, "first_name")
         ? { first_name: readOptionalString(formPayer, "first_name") }
         : {}),
@@ -254,7 +361,7 @@ export async function processProposalPayment(input: {
     },
   };
 
-  const mpPayment = getMercadoPagoPaymentClient();
+  const mpPayment = getMercadoPagoPaymentClient(accessToken);
   let mpResponse;
   try {
     mpResponse = await mpPayment.create({
@@ -262,10 +369,11 @@ export async function processProposalPayment(input: {
       requestOptions: { idempotencyKey: crypto.randomUUID() },
     });
   } catch (err) {
-    const mpMessage =
-      err instanceof Error
-        ? err.message
-        : "Falha de comunicação com o Mercado Pago.";
+    const mpMessage = extractMercadoPagoErrorDetails(
+      err,
+      { operation: "payment.create", tokenPrefix, sandbox },
+      "Falha de comunicação com o Mercado Pago.",
+    );
     throw new ChatDomainError("MERCADOPAGO_ERROR", mpMessage, 502);
   }
 
@@ -348,15 +456,21 @@ export async function checkProposalPaymentStatus(input: {
     };
   }
 
-  const mpPayment = getMercadoPagoPaymentClient();
+  const accessToken = getMercadoPagoAccessToken();
+  const mpPayment = getMercadoPagoPaymentClient(accessToken);
   let mpResponse;
   try {
     mpResponse = await mpPayment.get({ id: input.paymentId });
   } catch (err) {
-    const mpMessage =
-      err instanceof Error
-        ? err.message
-        : "Não foi possível consultar o status do pagamento.";
+    const mpMessage = extractMercadoPagoErrorDetails(
+      err,
+      {
+        operation: "payment.get",
+        tokenPrefix: getTokenPrefix(accessToken),
+        sandbox: isMercadoPagoSandbox(accessToken),
+      },
+      "Não foi possível consultar o status do pagamento.",
+    );
     throw new ChatDomainError("MERCADOPAGO_ERROR", mpMessage, 502);
   }
 
