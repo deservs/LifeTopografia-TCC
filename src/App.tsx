@@ -84,7 +84,7 @@ function App() {
                 <Route path="/chat" element={<Chat />} />
                 <Route path="/definir-senha" element={<DefinirSenha />} />
               </Route>
- 
+
               <Route element={<AdminRoute />}>
                 <Route path="/gerar-dxf" element={<Teste />} />
                 <Route
