@@ -65,6 +65,10 @@ import {
   getChatFileDownloadUrl,
   confirmChatUpload,
 } from "./modules/chat/chatService.js";
+import {
+  checkProposalPaymentStatus,
+  processProposalPayment,
+} from "./modules/pagamento/payment.js";
 
 import {
   gerarCodigoOTP,
@@ -1380,6 +1384,138 @@ app.patch(
       request.log.error(
         { err: error },
         "Erro ao atualizar proposta de orçamento",
+      );
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
+  },
+);
+
+app.post(
+  "/api/chat/propostas/:mensagemId/pagamento",
+  { preHandler: [getUserFromRequest] },
+  async (request, reply) => {
+    const parsedParams = z
+      .object({
+        mensagemId: z.string().uuid({ message: "ID da proposta inválido." }),
+      })
+      .safeParse(request.params);
+
+    const parsedBody = z
+      .object({
+        valorPedido: z.number().positive().optional(),
+        paymentType: z.string().optional(),
+        selectedPaymentMethod: z.string().optional(),
+        formData: z.record(z.string(), z.unknown()).default({}),
+      })
+      .safeParse(request.body);
+
+    if (!parsedParams.success || !parsedBody.success) {
+      return reply.code(400).send({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: "Dados de pagamento inválidos.",
+        fieldErrors: {
+          ...(parsedParams.success
+            ? {}
+            : parsedParams.error.flatten().fieldErrors),
+          ...(parsedBody.success
+            ? {}
+            : parsedBody.error.flatten().fieldErrors),
+        },
+      });
+    }
+
+    try {
+      const userId = request.user.id;
+      const role = await getRealRole(userId);
+      const result = await processProposalPayment({
+        userId,
+        userEmail: request.user.email,
+        role,
+        mensagemId: parsedParams.data.mensagemId,
+        valorPedido: parsedBody.data.valorPedido,
+        paymentType: parsedBody.data.paymentType,
+        selectedPaymentMethod: parsedBody.data.selectedPaymentMethod,
+        formData: parsedBody.data.formData,
+      });
+
+      return reply.code(200).send({
+        ok: true,
+        data: result,
+      });
+    } catch (error) {
+      if (error instanceof ChatDomainError) {
+        return reply.code(error.statusCode).send({
+          ok: false,
+          code: error.code,
+          message: error.message,
+        });
+      }
+      request.log.error(
+        { err: error },
+        "Erro ao processar pagamento da proposta",
+      );
+      return reply.code(500).send({
+        ok: false,
+        code: "INTERNAL_ERROR",
+        message: "Erro interno no servidor.",
+      });
+    }
+  },
+);
+
+app.get(
+  "/api/chat/propostas/:mensagemId/pagamento/:paymentId/status",
+  { preHandler: [getUserFromRequest] },
+  async (request, reply) => {
+    const parsedParams = z
+      .object({
+        mensagemId: z.string().uuid({ message: "ID da proposta inválido." }),
+        paymentId: z
+          .string()
+          .trim()
+          .min(1, { message: "ID do pagamento inválido." }),
+      })
+      .safeParse(request.params);
+
+    if (!parsedParams.success) {
+      return reply.code(400).send({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: "Parâmetros inválidos.",
+        fieldErrors: parsedParams.error.flatten().fieldErrors,
+      });
+    }
+
+    try {
+      const userId = request.user.id;
+      const role = await getRealRole(userId);
+      const result = await checkProposalPaymentStatus({
+        userId,
+        role,
+        mensagemId: parsedParams.data.mensagemId,
+        paymentId: parsedParams.data.paymentId,
+      });
+
+      return reply.code(200).send({
+        ok: true,
+        data: result,
+      });
+    } catch (error) {
+      if (error instanceof ChatDomainError) {
+        return reply.code(error.statusCode).send({
+          ok: false,
+          code: error.code,
+          message: error.message,
+        });
+      }
+      request.log.error(
+        { err: error },
+        "Erro ao consultar status do pagamento",
       );
       return reply.code(500).send({
         ok: false,

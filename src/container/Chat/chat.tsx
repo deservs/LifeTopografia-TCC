@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -9,14 +11,15 @@ import {
   type FormEvent,
 } from "react";
 import {
-  Link,
   useLocation,
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
 import DxfViewer from "../../components/DxfViewer/DxfViewer";
+import type { PaymentApprovedDetails } from "../../components/Pop-Up/Pagamento/pagamento.types";
 import { useAuth } from "../../hook/useAuth";
 import {
+  checkProposalPaymentStatusApi,
   createBudgetProposalApi,
   fetchConversationMessages,
   fetchConversations,
@@ -25,11 +28,13 @@ import {
   parseFileMessagePayload,
   respondBudgetProposalApi,
   sendTextMessageApi,
+  submitProposalPaymentApi,
   submitRatingApi,
   updateConversationStatusApi,
   uploadChatFile3Step,
   type ArquivoChatRow,
   type AvaliacaoRow,
+  type BudgetPayload,
   type CategoriaArquivo,
   type ConversaRow,
   type EnrichedConversa,
@@ -38,6 +43,20 @@ import {
   type StatusProjeto,
 } from "./chat.service";
 import "./chat.css";
+
+const Pagamento = lazy(
+  () => import("../../components/Pop-Up/Pagamento/pagamento"),
+);
+
+interface SelectedProposalForPayment {
+  mensagemId: string;
+  conversaId: string;
+  orderCode: string;
+  serviceTitle: string;
+  description: string;
+  amountCents: number;
+  amountReais: number;
+}
 
 interface AdminClientChatSummary {
   id: string;
@@ -235,6 +254,8 @@ export default function Chat() {
   const [showRatingModal, setShowRatingModal] = useState(false);
   const [rating, setRating] = useState(0);
   const [ratingComment, setRatingComment] = useState("");
+  const [propostaPagamentoSelecionada, setPropostaPagamentoSelecionada] =
+    useState<SelectedProposalForPayment | null>(null);
 
   // Busca e filtro na lista de clientes (visão staff)
   const [searchTerm, setSearchTerm] = useState("");
@@ -1016,6 +1037,85 @@ export default function Chat() {
     }
   };
 
+  const handleOpenPaymentModal = (
+    mensagemId: string,
+    payload: BudgetPayload,
+  ) => {
+    if (
+      isStaff ||
+      !activeConversaId ||
+      isAccountInactive ||
+      activeChatIsClosed
+    ) {
+      return;
+    }
+
+    const amountReais = Number((payload.amountCents / 100).toFixed(2));
+    if (!Number.isFinite(amountReais) || amountReais <= 0) {
+      setApiError("O valor desta proposta é inválido para pagamento.");
+      return;
+    }
+
+    setApiError(null);
+    setPropostaPagamentoSelecionada({
+      mensagemId,
+      conversaId: activeConversaId,
+      orderCode: mensagemId.slice(0, 8).toUpperCase(),
+      serviceTitle: payload.serviceTitle,
+      description: payload.description,
+      amountCents: payload.amountCents,
+      amountReais,
+    });
+  };
+
+  const handlePaymentApproved = (details: PaymentApprovedDetails) => {
+    const updatedProposal = details.proposal as MensagemRow | undefined;
+    const confirmationMessage = details.confirmationMessage as
+      | MensagemRow
+      | null
+      | undefined;
+
+    setMessages((prev) => {
+      const mapped = prev.map((msg) => {
+        if (msg.id !== details.mensagemId) return msg;
+        if (updatedProposal?.id) return updatedProposal;
+        const parsed = parseBudgetPayload(msg.conteudo);
+        if (!parsed) return msg;
+        return {
+          ...msg,
+          conteudo: JSON.stringify({
+            ...parsed,
+            status: "PAGA",
+            paymentId: details.paymentId,
+            paidAt: details.approvedAt ?? new Date().toISOString(),
+          }),
+        };
+      });
+      return confirmationMessage?.id
+        ? mergeUniqueMessages(mapped, [confirmationMessage])
+        : mapped;
+    });
+
+    const nextProjectStatus =
+      (details.statusProjeto as StatusProjeto | undefined) ?? "EM_ANDAMENTO";
+
+    setActiveConversaDetail((prev) =>
+      prev && prev.id === details.conversaId
+        ? { ...prev, status_projeto: nextProjectStatus }
+        : prev,
+    );
+    setConversas((prev) =>
+      prev.map((c) =>
+        c.id === details.conversaId
+          ? { ...c, status_projeto: nextProjectStatus }
+          : c,
+      ),
+    );
+
+    setPropostaPagamentoSelecionada(null);
+    setTimeout(() => scrollToBottom("smooth"), 40);
+  };
+
   const handleCloseChat = async () => {
     if (!activeConversaId || activeChatIsClosed || updatingStatus) return;
 
@@ -1736,11 +1836,13 @@ export default function Chat() {
                           : null;
 
                       const budgetBadgeStatus =
-                        budgetPayload?.status === "ACEITA"
-                          ? "accepted"
-                          : budgetPayload?.status === "REJEITADA"
-                            ? "rejected"
-                            : "pending";
+                        budgetPayload?.status === "PAGA"
+                          ? "paid"
+                          : budgetPayload?.status === "ACEITA"
+                            ? "accepted"
+                            : budgetPayload?.status === "REJEITADA"
+                              ? "rejected"
+                              : "pending";
 
                       return (
                         <div
@@ -1862,6 +1964,8 @@ export default function Chat() {
                                         "⏳ Aguardando Aprovação"}
                                       {budgetPayload.status === "ACEITA" &&
                                         "✓ Proposta Aceita"}
+                                      {budgetPayload.status === "PAGA" &&
+                                        "✓ Pagamento Confirmado"}
                                       {budgetPayload.status === "REJEITADA" &&
                                         "✕ Proposta Recusada"}
                                     </span>
@@ -1929,13 +2033,40 @@ export default function Chat() {
 
                                   {budgetPayload.status === "ACEITA" && (
                                     <div className="MercadoPago-footer-actions">
-                                      <Link
-                                        to="/pagamento"
-                                        className="MercadoPago-pay-button"
-                                      >
-                                        💳 Pagar com Mercado Pago (Cartão ou
-                                        Pix) →
-                                      </Link>
+                                      {!isStaff ? (
+                                        <button
+                                          type="button"
+                                          className="MercadoPago-pay-button"
+                                          disabled={
+                                            isAccountInactive ||
+                                            activeChatIsClosed
+                                          }
+                                          onClick={() =>
+                                            handleOpenPaymentModal(
+                                              msg.id,
+                                              budgetPayload,
+                                            )
+                                          }
+                                        >
+                                          💳 Pagar com Mercado Pago (Cartão ou
+                                          Pix) →
+                                        </button>
+                                      ) : (
+                                        <p className="MercadoPago-paid-notice is-waiting">
+                                          ⏳ Aguardando pagamento do cliente
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {budgetPayload.status === "PAGA" && (
+                                    <div className="MercadoPago-footer-actions">
+                                      <p className="MercadoPago-paid-notice is-confirmed">
+                                        ✓ Pago via Mercado Pago
+                                        {budgetPayload.paymentId
+                                          ? ` (ID ${budgetPayload.paymentId})`
+                                          : ""}
+                                      </p>
                                     </div>
                                   )}
                                 </div>
@@ -2467,6 +2598,35 @@ export default function Chat() {
                 </div>
               </div>
             </div>
+          )}
+
+          {propostaPagamentoSelecionada && (
+            <Suspense fallback={null}>
+              <Pagamento
+                isOpen={true}
+                onClose={() => setPropostaPagamentoSelecionada(null)}
+                idPedido={propostaPagamentoSelecionada.orderCode}
+                conversaId={propostaPagamentoSelecionada.conversaId}
+                mensagemId={propostaPagamentoSelecionada.mensagemId}
+                tituloServico={propostaPagamentoSelecionada.serviceTitle}
+                descricaoServico={propostaPagamentoSelecionada.description}
+                valorPedido={propostaPagamentoSelecionada.amountReais}
+                payerEmail={user?.email}
+                onSubmitPayment={(payload) =>
+                  submitProposalPaymentApi(
+                    propostaPagamentoSelecionada.mensagemId,
+                    payload,
+                  )
+                }
+                onCheckPixStatus={(paymentId) =>
+                  checkProposalPaymentStatusApi(
+                    propostaPagamentoSelecionada.mensagemId,
+                    paymentId,
+                  )
+                }
+                onPaymentSuccess={handlePaymentApproved}
+              />
+            </Suspense>
           )}
         </main>
       </div>

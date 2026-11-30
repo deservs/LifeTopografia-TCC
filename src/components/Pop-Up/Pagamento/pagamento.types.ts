@@ -2,6 +2,9 @@ export type PaymentUiState = "brick" | "pix" | "approved" | "error";
 
 export interface PaymentBrickSubmitPayload {
   idPedido: string;
+  conversaId: string;
+  mensagemId: string;
+  tituloServico: string;
   valorPedido: number;
   paymentType: string;
   selectedPaymentMethod: string;
@@ -18,10 +21,15 @@ export interface PixPaymentDetails {
 
 export interface PaymentApprovedDetails {
   idPedido: string;
+  conversaId: string;
+  mensagemId: string;
   valorPedido: number;
   paymentId?: string;
   paymentMethodLabel?: string;
   approvedAt?: string;
+  proposal?: unknown;
+  confirmationMessage?: unknown;
+  statusProjeto?: string;
 }
 
 export interface PaymentErrorDetails {
@@ -29,6 +37,7 @@ export interface PaymentErrorDetails {
   message: string;
   code?: string;
   cause?: string;
+  isScriptBlocked?: boolean;
 }
 
 export type PaymentSubmissionResult =
@@ -37,6 +46,9 @@ export type PaymentSubmissionResult =
       paymentId?: string;
       paymentMethodLabel?: string;
       approvedAt?: string;
+      proposal?: unknown;
+      confirmationMessage?: unknown;
+      statusProjeto?: string;
     }
   | {
       status: "pending_pix";
@@ -48,16 +60,39 @@ export type PaymentSubmissionResult =
       code?: string;
     };
 
+export type PaymentPixStatusResult =
+  | {
+      status: "approved";
+      paymentId?: string;
+      paymentMethodLabel?: string;
+      approvedAt?: string;
+      proposal?: unknown;
+      confirmationMessage?: unknown;
+      statusProjeto?: string;
+    }
+  | {
+      status: "pending";
+    }
+  | {
+      status: "rejected";
+      message: string;
+      code?: string;
+    };
+
 export interface PagamentoProps {
-  isOpen?: boolean;
-  onClose?: () => void;
-  idPedido?: string;
-  descricaoServico?: string;
-  valorPedido?: number;
+  isOpen: boolean;
+  onClose: () => void;
+  idPedido: string;
+  conversaId: string;
+  mensagemId: string;
+  tituloServico: string;
+  descricaoServico: string;
+  valorPedido: number;
   payerEmail?: string;
   onSubmitPayment?: (
     payload: PaymentBrickSubmitPayload,
   ) => Promise<PaymentSubmissionResult | void>;
+  onCheckPixStatus?: (paymentId: string) => Promise<PaymentPixStatusResult>;
   onPaymentSuccess?: (details: PaymentApprovedDetails) => void;
   onPaymentError?: (error: PaymentErrorDetails) => void;
   initialUiState?: PaymentUiState;

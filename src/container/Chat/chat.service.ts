@@ -1,5 +1,10 @@
 import { jwt } from "zod";
 import { apiRequest } from "../../lib/apiClient";
+import type {
+  PaymentBrickSubmitPayload,
+  PaymentPixStatusResult,
+  PaymentSubmissionResult,
+} from "../../components/Pop-Up/Pagamento/pagamento.types";
 
 export type StatusProjeto =
   | "ORCAMENTO"
@@ -78,7 +83,9 @@ export interface BudgetPayload {
   serviceTitle: string;
   amountCents: number;
   description: string;
-  status: "PENDENTE" | "ACEITA" | "REJEITADA";
+  status: "PENDENTE" | "ACEITA" | "REJEITADA" | "PAGA";
+  paymentId?: string;
+  paidAt?: string;
 }
 
 export interface FileMessagePayload {
@@ -115,9 +122,15 @@ export function parseBudgetPayload(conteudo: string): BudgetPayload | null {
       amountCents: parsed.amountCents,
       description: typeof parsed.description === "string" ? parsed.description : "",
       status:
-        parsed.status === "ACEITA" || parsed.status === "REJEITADA"
+        parsed.status === "PAGA" ||
+        parsed.status === "ACEITA" ||
+        parsed.status === "REJEITADA"
           ? parsed.status
           : "PENDENTE",
+      ...(typeof parsed.paymentId === "string"
+        ? { paymentId: parsed.paymentId }
+        : {}),
+      ...(typeof parsed.paidAt === "string" ? { paidAt: parsed.paidAt } : {}),
     };
   } catch {
     return null;
@@ -442,6 +455,52 @@ export async function getFileDownloadUrlApi(
   if (!response.ok) {
     throw new Error(
       response.message ?? "Não foi possível gerar o link de download.",
+    );
+  }
+
+  return response.data;
+}
+
+export async function submitProposalPaymentApi(
+  mensagemId: string,
+  payload: PaymentBrickSubmitPayload,
+): Promise<PaymentSubmissionResult> {
+  const response = await apiRequest<PaymentSubmissionResult>(
+    `/api/chat/propostas/${encodeURIComponent(mensagemId)}/pagamento`,
+    {
+      method: "POST",
+      body: {
+        valorPedido: payload.valorPedido,
+        paymentType: payload.paymentType,
+        selectedPaymentMethod: payload.selectedPaymentMethod,
+        formData: payload.formData,
+      },
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      response.message ?? "Não foi possível processar o pagamento.",
+    );
+  }
+
+  return response.data;
+}
+
+export async function checkProposalPaymentStatusApi(
+  mensagemId: string,
+  paymentId: string,
+): Promise<PaymentPixStatusResult> {
+  const response = await apiRequest<PaymentPixStatusResult>(
+    `/api/chat/propostas/${encodeURIComponent(mensagemId)}/pagamento/${encodeURIComponent(paymentId)}/status`,
+    {
+      method: "GET",
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      response.message ?? "Não foi possível verificar o status do pagamento.",
     );
   }
 

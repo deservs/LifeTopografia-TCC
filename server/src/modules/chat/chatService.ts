@@ -68,7 +68,9 @@ export interface BudgetPayload {
   serviceTitle: string;
   amountCents: number;
   description: string;
-  status: "PENDENTE" | "ACEITA" | "REJEITADA";
+  status: "PENDENTE" | "ACEITA" | "REJEITADA" | "PAGA";
+  paymentId?: string;
+  paidAt?: string;
 }
 
 export interface EnrichedConversa extends ConversaRow {
@@ -860,6 +862,192 @@ export async function respondBudgetProposal(
   return {
     proposal: updatedProposal,
     confirmationMessage: confirmMsgRes.data,
+  };
+}
+
+export async function getProposalForPayment(
+  userId: string,
+  role: string,
+  mensagemId: string,
+): Promise<{
+  msg: MensagemRow;
+  conversa: ConversaRow;
+  parsed: BudgetPayload;
+  amountReais: number;
+}> {
+  await assertUserNotInactive(userId, role);
+
+  const { data: msg, error: fetchError } = await supabaseAdmin
+    .from("mensagens")
+    .select(
+      "id, conversa_id, remetente_id, tipo_mensagem, conteudo, lida, created_at",
+    )
+    .eq("id", mensagemId)
+    .maybeSingle<MensagemRow>();
+
+  if (fetchError) {
+    throw new Error(`Erro ao buscar proposta: ${fetchError.message}`);
+  }
+  if (!msg || msg.tipo_mensagem !== "PROPOSTA") {
+    throw new ChatDomainError(
+      "PROPOSAL_NOT_FOUND",
+      "Proposta de orçamento não encontrada.",
+      404,
+    );
+  }
+
+  const { conversa, isStaff } = await assertChatAccess(
+    userId,
+    role,
+    msg.conversa_id,
+    "responder_chat",
+  );
+
+  if (isStaff) {
+    throw new ChatDomainError(
+      "FORBIDDEN",
+      "Apenas o cliente titular pode efetuar o pagamento do orçamento.",
+      403,
+    );
+  }
+
+  if (isConversationClosed(conversa.status_projeto)) {
+    throw new ChatDomainError(
+      "CHAT_CLOSED",
+      "Esta conversa já foi encerrada.",
+      400,
+    );
+  }
+
+  let parsed: BudgetPayload;
+  try {
+    parsed = JSON.parse(msg.conteudo) as BudgetPayload;
+  } catch {
+    throw new ChatDomainError(
+      "INVALID_PROPOSAL_DATA",
+      "Conteúdo da proposta inválido no banco.",
+      500,
+    );
+  }
+
+  if (
+    !parsed ||
+    typeof parsed.amountCents !== "number" ||
+    !Number.isFinite(parsed.amountCents) ||
+    parsed.amountCents <= 0
+  ) {
+    throw new ChatDomainError(
+      "INVALID_PROPOSAL_DATA",
+      "O valor da proposta é inválido para pagamento.",
+      400,
+    );
+  }
+
+  return {
+    msg,
+    conversa,
+    parsed,
+    amountReais: Number((parsed.amountCents / 100).toFixed(2)),
+  };
+}
+
+export async function markProposalAsPaid(
+  userId: string,
+  msg: MensagemRow,
+  parsed: BudgetPayload,
+  details: {
+    paymentId: string;
+    paidAt: string;
+    paymentMethodLabel: string;
+  },
+): Promise<{
+  proposal: MensagemRow;
+  confirmationMessage: MensagemRow | null;
+  statusProjeto: "EM_ANDAMENTO";
+}> {
+  const paidPayload: BudgetPayload = {
+    ...parsed,
+    status: "PAGA",
+    paymentId: details.paymentId,
+    paidAt: details.paidAt,
+  };
+
+  const { data: updatedProposal, error: updateError } = await supabaseAdmin
+    .from("mensagens")
+    .update({ conteudo: JSON.stringify(paidPayload) })
+    .eq("id", msg.id)
+    .eq("conteudo", msg.conteudo)
+    .select(
+      "id, conversa_id, remetente_id, tipo_mensagem, conteudo, lida, created_at",
+    )
+    .maybeSingle<MensagemRow>();
+
+  if (updateError) {
+    throw new Error(`Erro ao atualizar proposta paga: ${updateError.message}`);
+  }
+
+  let finalProposal = updatedProposal;
+  if (!finalProposal) {
+    const { data: reloaded } = await supabaseAdmin
+      .from("mensagens")
+      .select(
+        "id, conversa_id, remetente_id, tipo_mensagem, conteudo, lida, created_at",
+      )
+      .eq("id", msg.id)
+      .maybeSingle<MensagemRow>();
+
+    if (!reloaded) {
+      throw new ChatDomainError(
+        "PROPOSAL_NOT_FOUND",
+        "Proposta não encontrada ao confirmar pagamento.",
+        404,
+      );
+    }
+
+    return {
+      proposal: reloaded,
+      confirmationMessage: null,
+      statusProjeto: "EM_ANDAMENTO",
+    };
+  }
+
+  const confirmationText = `✓ Pagamento da proposta "${parsed.serviceTitle}" confirmado (${details.paymentMethodLabel})! Serviço em andamento.`;
+
+  const [statusRes, confirmMsgRes] = await Promise.all([
+    supabaseAdmin
+      .from("conversas")
+      .update({ status_projeto: "EM_ANDAMENTO" })
+      .eq("id", msg.conversa_id),
+    supabaseAdmin
+      .from("mensagens")
+      .insert({
+        conversa_id: msg.conversa_id,
+        remetente_id: userId,
+        tipo_mensagem: "TEXTO",
+        conteudo: confirmationText,
+        lida: false,
+      })
+      .select(
+        "id, conversa_id, remetente_id, tipo_mensagem, conteudo, lida, created_at",
+      )
+      .single<MensagemRow>(),
+  ]);
+
+  if (statusRes.error) {
+    throw new Error(
+      `Erro ao atualizar status do projeto para em andamento: ${statusRes.error.message}`,
+    );
+  }
+  if (confirmMsgRes.error) {
+    throw new Error(
+      `Erro ao registrar confirmação de pagamento: ${confirmMsgRes.error.message}`,
+    );
+  }
+
+  return {
+    proposal: finalProposal,
+    confirmationMessage: confirmMsgRes.data,
+    statusProjeto: "EM_ANDAMENTO",
   };
 }
 
