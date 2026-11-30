@@ -20,6 +20,11 @@ const envSchema = z.object({
     .string()
     .min(1, 'O MERCADO_PAGO_PUBLIC_KEY é obrigatório')
     .optional(),
+  MERCADO_PAGO_SANDBOX: z.enum(['true', 'false']).optional(),
+  MERCADO_PAGO_TEST_PAYER_EMAIL: z
+    .string()
+    .email('O MERCADO_PAGO_TEST_PAYER_EMAIL precisa ser um e-mail válido')
+    .optional(),
 })
 
 const envSchemaWithSupabase = envSchema.extend({
