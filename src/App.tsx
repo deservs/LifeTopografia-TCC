@@ -82,10 +82,6 @@ function App() {
               <Route element={<ProtectedRoute />}>
                 <Route path="/perfil" element={<Profile />} />
                 <Route path="/chat" element={<Chat />} />
-                <Route
-                  path="/pagamento"
-                  element={<Navigate to="/chat" replace />}
-                />
                 <Route path="/definir-senha" element={<DefinirSenha />} />
               </Route>
 

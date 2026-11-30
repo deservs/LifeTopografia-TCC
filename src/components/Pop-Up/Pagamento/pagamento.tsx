@@ -93,7 +93,7 @@ function isScriptBlockedError(brickError: {
 const SCRIPT_BLOCKED_DETAILS: PaymentErrorDetails = {
   title: "Bloqueador detectado ao carregar o checkout",
   message:
-    "O script seguro do Mercado Pago foi bloqueado pelo navegador ou por uma extensão (ex.: AdBlock, uBlock Origin ou Brave Shields — ERR_BLOCKED_BY_CLIENT). Desative o bloqueador para este site e clique em \"Tentar novamente\" para concluir o pagamento.",
+    'O script seguro do Mercado Pago foi bloqueado pelo navegador ou por uma extensão (ex.: AdBlock, uBlock Origin ou Brave Shields — ERR_BLOCKED_BY_CLIENT). Desative o bloqueador para este site e clique em "Tentar novamente" para concluir o pagamento.',
   code: "ERR_BLOCKED_BY_CLIENT",
   isScriptBlocked: true,
 };
@@ -315,7 +315,9 @@ export default function Pagamento({
   const brickInitialization = useMemo<PaymentInitialization>(
     () => ({
       amount: safeAmount,
-      ...(resolvedEmail ? { payer: { email: resolvedEmail } } : {}),
+      ...(resolvedEmail
+        ? { payer: { email: resolvedEmail, entityType: "individual" } }
+        : {}),
     }),
     [safeAmount, resolvedEmail],
   );
@@ -379,9 +381,7 @@ export default function Pagamento({
             brickError.message ||
             "Não foi possível inicializar o formulário seguro do Mercado Pago. Caso utilize bloqueador de anúncios ou Brave Shields, desative-o e tente novamente.",
           cause:
-            typeof brickError.cause === "string"
-              ? brickError.cause
-              : undefined,
+            typeof brickError.cause === "string" ? brickError.cause : undefined,
         };
 
     if (blocked || !wasReady || brickError.type === "critical") {
@@ -418,8 +418,7 @@ export default function Pagamento({
     if (!submitHandler) {
       const details: PaymentErrorDetails = {
         title: "Integração de cobrança indisponível",
-        message:
-          "Não foi possível conectar o envio do pagamento ao servidor.",
+        message: "Não foi possível conectar o envio do pagamento ao servidor.",
         code: "NO_SUBMIT_HANDLER",
       };
       setErrorData(details);
@@ -594,7 +593,6 @@ export default function Pagamento({
 
               <ul className="mp-trust-list">
                 <li>
-                  <span aria-hidden="true">📐</span>
                   <span>
                     Atendimento vinculado à conversa{" "}
                     <strong className="mp-nowrap">
@@ -603,11 +601,9 @@ export default function Pagamento({
                   </span>
                 </li>
                 <li>
-                  <span aria-hidden="true">⚡</span>
                   <span>Aprovação imediata via PIX ou Cartão em até 12x</span>
                 </li>
                 <li>
-                  <span aria-hidden="true">🔒</span>
                   <span>
                     Ambiente criptografado Mercado Pago (conformidade LGPD /
                     PCI)
@@ -628,9 +624,7 @@ export default function Pagamento({
                   <div className="mp-status-icon is-error" aria-hidden="true">
                     !
                   </div>
-                  <span className="mp-state-pill is-error">
-                    VALOR INVÁLIDO
-                  </span>
+                  <span className="mp-state-pill is-error">VALOR INVÁLIDO</span>
                   <h2>Não foi possível iniciar o pagamento</h2>
                   <p className="mp-state-subtitle">
                     O valor da proposta selecionada é inválido. Feche esta
@@ -677,7 +671,10 @@ export default function Pagamento({
                               aria-label="Carregando formulário de pagamento"
                             >
                               <div className="mp-skeleton-spinner-row">
-                                <span className="mp-spinner" aria-hidden="true" />
+                                <span
+                                  className="mp-spinner"
+                                  aria-hidden="true"
+                                />
                                 <span>
                                   Conectando ao checkout seguro Mercado Pago…
                                 </span>
@@ -742,7 +739,6 @@ export default function Pagamento({
                           />
                         ) : (
                           <div className="mp-pix-qr-fallback">
-                            <span aria-hidden="true">💠</span>
                             <p>Use o código PIX Copia e Cola abaixo</p>
                           </div>
                         )}
@@ -871,7 +867,10 @@ export default function Pagamento({
 
                   {uiState === "error" && (
                     <div className="mp-state-card mp-error-state" role="alert">
-                      <div className="mp-status-icon is-error" aria-hidden="true">
+                      <div
+                        className="mp-status-icon is-error"
+                        aria-hidden="true"
+                      >
                         !
                       </div>
                       <span className="mp-state-pill is-error">

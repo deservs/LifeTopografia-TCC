@@ -223,8 +223,7 @@ export default function TermosModal({
                   </li>
                   <li>
                     <strong>Dados Pessoais:</strong> Qualquer informação
-                    fornecida pelo Usuário capaz de identificá-lo (como nome,
-                    CPF, e-mail e telefone), tratada em conformidade com a Lei
+                    fornecida pelo Usuário capaz de identificá-lo (como nome, e-mail e telefone), tratada em conformidade com a Lei
                     Geral de Proteção de Dados (LGPD).
                   </li>
                 </ul>
@@ -305,7 +304,7 @@ export default function TermosModal({
                   O acesso às áreas restritas da plataforma é permitido a
                   pessoas físicas capazes e pessoas jurídicas regularmente
                   constituídas. Cada usuário deverá manter uma única Conta de
-                  Acesso vinculada ao seu número de CPF ou CNPJ.
+                  Acesso vinculada ao seu número de CNPJ.
                 </p>
 
                 <h4>3.2. Guarda de Credenciais</h4>
@@ -439,8 +438,7 @@ export default function TermosModal({
                 <ul>
                   <li>
                     <strong>Dados Cadastrais do Usuário:</strong> Nome completo,
-                    número de CPF ou CNPJ, endereço de e-mail, telefone de
-                    contato e senha de acesso armazenada em formato
+                    número de CNPJ, endereço de e-mail e senha de acesso armazenada em formato
                     criptografado.
                   </li>
                   <li>
