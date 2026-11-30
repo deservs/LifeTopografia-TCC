@@ -1,20 +1,25 @@
-import { lazy, Suspense, useState, useEffect, useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
-import type { UserProfile } from "../../components/Sidebar/sidebar";
-
-const Sidebar = lazy(() => import("../../components/Sidebar/sidebar"));
-  const Topbar = lazy(() => import("../../components/Topbar/topbar"));
-const Footer = lazy(() => import("../../components/Footer/footer"));
-  
-
-import { SerchDataUser } from "../../lib/supabase/auth";
+import { apiRequest } from "../../lib/apiClient";
+import { getAvatarPublicUrl } from "../../utils/users/urlConversor";
 import "./faq.css";
 
 interface FaqItem {
-  id: number;
+  id: number | string;
   question: string;
   answer: string;
-  category: "geral" | "tecnico" | "orcamento" | "seguranca";
+  shortDescription?: string;
+  imageUrl?: string;
+  category: string;
+}
+
+interface ServicoFaqRow {
+  id: number;
+  categoria: string;
+  titulo: string;
+  descricao_curta: string;
+  descricao_longa: string | null;
+  imagem_url: string | null;
 }
 
 const FAQ_DATA: FaqItem[] = [
@@ -71,55 +76,73 @@ const FAQ_DATA: FaqItem[] = [
 ];
 
 export default function FAQ() {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [openItemIds, setOpenItemIds] = useState<number[]>([1]); // Primeira pergunta aberta por padrão
+  const [faqItems, setFaqItems] = useState<FaqItem[]>(FAQ_DATA);
+  const [openItemIds, setOpenItemIds] = useState<Array<number | string>>([1]); // Primeira pergunta aberta por padrão
   const [searchTerm, setSearchTerm] = useState("");
 
   const searchInputId = useId();
 
-  // Carrega os dados do perfil autenticado para manter a Sidebar integrada
   useEffect(() => {
     let active = true;
-    async function loadUserData() {
-      try {
-        const cached = await SerchDataUser();
-        if (cached && active) {
-          setUserProfile({
-            name: cached.name || "Cliente",
-            role: cached.role || "pessoa",
-            avatarUrl: cached.avatarUrl || "",
-          });
-        }
-      } catch (err) {
-        console.warn("Usuário não autenticado na página FAQ:", err);
-      }
+
+    async function loadDynamicFaq() {
+      const response = await apiRequest<ServicoFaqRow[]>("/api/servicos", {
+        auth: false,
+      });
+
+      if (!active || !response.ok || !Array.isArray(response.data)) return;
+      if (response.data.length === 0) return;
+
+      const mapped: FaqItem[] = response.data.map((row) => {
+        const cleanTitle = row.titulo.trim().replace(/^\d+\.\s*/, "");
+        return {
+          id: `db-${row.id}`,
+          question: cleanTitle || row.titulo.trim(),
+          answer: row.descricao_longa?.trim() || row.descricao_curta,
+          shortDescription:
+            row.descricao_longa?.trim() &&
+            row.descricao_longa.trim() !== row.descricao_curta.trim()
+              ? row.descricao_curta
+              : undefined,
+          imageUrl: getAvatarPublicUrl(row.imagem_url),
+          category: row.categoria || "geral",
+        };
+      });
+
+      setFaqItems([...mapped, ...FAQ_DATA]);
     }
-    void loadUserData();
+
+    void loadDynamicFaq();
+
     return () => {
       active = false;
     };
   }, []);
 
-  const toggleItem = (id: number) => {
+  const toggleItem = (id: number | string) => {
     setOpenItemIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
 
+  const filteredFaq = faqItems.filter(
+    (item) =>
+      item.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.answer.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (item.shortDescription ?? "")
+        .toLowerCase()
+        .includes(searchTerm.toLowerCase()),
+  );
+
+  const visibleFaq = filteredFaq;
+
   const expandAll = () => {
-    setOpenItemIds(FAQ_DATA.map((item) => item.id));
+    setOpenItemIds(visibleFaq.map((item) => item.id));
   };
 
   const collapseAll = () => {
     setOpenItemIds([]);
   };
-
-  const filteredFaq = FAQ_DATA.filter(
-    (item) =>
-      item.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.answer.toLowerCase().includes(searchTerm.toLowerCase()),
-  );
 
   return (
     <>
@@ -129,20 +152,6 @@ export default function FAQ() {
         content="Perguntas frequentes sobre serviços de topografia, orçamentos, segurança e funcionamento da plataforma Life Topografia."
       />
       <div className="faq-page">
-        {/* Sidebar integrada padrão */}
-        <Suspense fallback={null}>
-          <Sidebar
-            isOpen={isSidebarOpen}
-            onClose={() => setIsSidebarOpen(false)}
-            user={userProfile}
-          />
-        </Suspense>
-
-      <Topbar
-        isSidebarOpen={isSidebarOpen}
-        onOpenSidebar={() => setIsSidebarOpen(true)}
-      />
-
         {/* Conteúdo Principal */}
         <main className="faq-main">
           {/* Cabeçalho de Título com Divisória Oficial */}
@@ -161,21 +170,33 @@ export default function FAQ() {
             </div>
           </div>
 
-        {/* Barra de Filtro e Controles de Acessibilidade */}
-        <div className="faq-controls-bar">
-          <div className="faq-search-box">
-            <span className="search-icon" aria-hidden="true">
-              🔍
-            </span>
-            <input
-              id={searchInputId}
-              type="search"
-              placeholder="Pesquisar por palavra-chave (ex: matrícula, orçamento, Mercado Pago, campo)..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              aria-label="Buscar perguntas frequentes"
-            />
-            {searchTerm && (
+          {/* Barra de Filtro e Controles de Acessibilidade */}
+          <div className="faq-controls-bar">
+            <div className="faq-search-box">
+              <span className="search-icon" aria-hidden="true">
+                🔍
+              </span>
+              <input
+                id={searchInputId}
+                type="search"
+                placeholder="Pesquisar por palavra-chave (ex: matrícula, orçamento, Mercado Pago, campo)..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                aria-label="Buscar perguntas frequentes"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  className="faq-clear-search"
+                  onClick={() => setSearchTerm("")}
+                  aria-label="Limpar busca"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            <div className="faq-actions-buttons">
               <button
                 type="button"
                 className="faq-action-btn"
@@ -203,15 +224,12 @@ export default function FAQ() {
             <header className="faq-card-header">
               <div className="faq-card-header-info">
                 <h2>Perguntas Frequentes (FAQ) – Life Topografia</h2>
-                <span className="faq-card-count">
-                  {filteredFaq.length} de {FAQ_DATA.length} perguntas
-                </span>
               </div>
             </header>
 
             <div className="faq-items-list" role="region" aria-live="polite">
-              {filteredFaq.length > 0 ? (
-                filteredFaq.map((item) => {
+              {visibleFaq.length > 0 ? (
+                visibleFaq.map((item) => {
                   const isOpen = openItemIds.includes(item.id);
                   const buttonId = `faq-btn-${item.id}`;
                   const panelId = `faq-panel-${item.id}`;
@@ -261,7 +279,27 @@ export default function FAQ() {
                         }}
                       >
                         <div className="faq-answer-inner">
+                          {item.shortDescription && (
+                            <p>
+                              <strong>{item.shortDescription}</strong>
+                            </p>
+                          )}
                           <p>{item.answer}</p>
+                          {item.imageUrl && (
+                            <img
+                              src={item.imageUrl}
+                              alt={item.question}
+                              loading="lazy"
+                              style={{
+                                display: "block",
+                                maxWidth: "100%",
+                                maxHeight: "280px",
+                                marginTop: "12px",
+                                borderRadius: "8px",
+                                objectFit: "cover",
+                              }}
+                            />
+                          )}
                         </div>
                       </div>
                     </article>
@@ -306,11 +344,6 @@ export default function FAQ() {
             </div>
           </div>
         </main>
-
-        {/* Footer padrão do site */}
-        <Suspense fallback={null}>
-          <Footer />
-        </Suspense>
       </div>
     </>
   );

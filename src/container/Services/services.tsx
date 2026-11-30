@@ -1,10 +1,4 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
-
-import type { UserProfile } from "../../components/Sidebar/sidebar";
-
-const Sidebar = lazy(() => import("../../components/Sidebar/sidebar"));
-const Topbar = lazy(() => import("../../components/Topbar/topbar"));
-const Footer = lazy(() => import("../../components/Footer/footer"));
+import { useState, type ReactNode } from "react";
 
 import Obra from "../../assets/image/cards/obra.webp";
 import Nivelamento from "../../assets/image/cards/leveling.webp";
@@ -289,14 +283,6 @@ function ServiceCard({ service }: { service: ServiceCardData }) {
 }
 
 export default function Services() {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-
-  /*
-   * A autenticação ainda será conectada ao backend.
-   * Até lá, a Sidebar permanece no estado de visitante.
-   */
-  const currentUser: UserProfile | null = null;
-
   return (
     <>
       <title>Serviços - Life Topografia</title>
@@ -305,34 +291,6 @@ export default function Services() {
         content="Conheça os serviços da Life Topografia: levantamento topográfico, georreferenciamento, nivelamento, terraplanagem e acompanhamento de obras."
       />
       <div className="services-page">
-        <Suspense fallback={null}>
-          <Sidebar
-            isOpen={isSidebarOpen}
-            onClose={() => setIsSidebarOpen(false)}
-            user={currentUser}
-          />
-        </Suspense>
-
-      <Topbar
-        isSidebarOpen={isSidebarOpen}
-        onOpenSidebar={() => setIsSidebarOpen(true)}
-      />
-
-      <main className="services-main">
-        <section className="services-intro">
-          <div className="services-title-divider" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </button>
-
-          <img
-            src={Logo}
-            alt="Life Topografia"
-            className="services-header__logo"
-          />
-        </header>
-
         <main className="services-main">
           <section className="services-intro">
             <div className="services-title-divider" aria-hidden="true">
@@ -384,10 +342,6 @@ export default function Services() {
             </div>
           </section>
         </main>
-
-        <Suspense fallback={null}>
-          <Footer />
-        </Suspense>
       </div>
     </>
   );

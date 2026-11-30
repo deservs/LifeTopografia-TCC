@@ -5,6 +5,10 @@ import { z } from 'zod'
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3001), // Coerce converte string para number
+  FRONTEND_URL: z
+    .string()
+    .url('A FRONTEND_URL precisa ser uma URL válida')
+    .default('http://localhost:5173'),
   DATABASE_URL: z.string().url('A DATABASE_URL precisa ser uma URL válida').optional(),
   JWT_SECRET: z.string().min(1, 'O JWT_SECRET é obrigatório').optional(),
   RESEND_API_KEY: z.string().min(1, 'O RESEND_API_KEY é obrigatório').optional(),
@@ -16,6 +20,11 @@ const envSchema = z.object({
     .string()
     .min(1, 'O MERCADO_PAGO_PUBLIC_KEY é obrigatório')
     .optional(),
+  MERCADO_PAGO_SANDBOX: z.enum(['true', 'false']).optional(),
+  MERCADO_PAGO_TEST_PAYER_EMAIL: z
+    .string()
+    .email('O MERCADO_PAGO_TEST_PAYER_EMAIL precisa ser um e-mail válido')
+    .optional(),
 })
 
 const envSchemaWithSupabase = envSchema.extend({
@@ -24,6 +33,7 @@ const envSchemaWithSupabase = envSchema.extend({
     .string()
     .min(1, 'A SUPABASE_PUBLISHABLE_KEY é obrigatória'),
   SUPABASE_SECRET_KEY: z.string().min(1, 'A SUPABASE_SECRET_KEY é obrigatória'),
+  OTP_SECRET_PEPPER: z.string().min(1, 'O OTP_SECRET_PEPPER é obrigatório'),
 })
 
 const envSchemaWithR2 = envSchemaWithSupabase.extend({
