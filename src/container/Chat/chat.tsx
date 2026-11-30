@@ -1330,7 +1330,7 @@ export default function Chat() {
                     </span>
                     <input
                       type="text"
-                      placeholder="Buscar nome, CNPJ/CPF ou status..."
+                      placeholder="Buscar nome, CNPJ ou status..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                       aria-label="Buscar clientes ou chamados"
