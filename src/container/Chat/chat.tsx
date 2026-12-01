@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -276,6 +277,9 @@ export default function Chat() {
   const [isInputScrollable, setIsInputScrollable] = useState(false);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const isScrolledUpRef = useRef(false);
+  const pendingScrollBehaviorRef = useRef<"instant" | "smooth" | null>(
+    "instant",
+  );
   const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(0);
   const [mobileView, setMobileView] = useState<"list" | "chat">(() =>
     fallbackIsStaff ? "list" : "chat",
@@ -287,17 +291,26 @@ export default function Chat() {
     setBudgetAmountError("");
   };
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior,
-      });
+  const scrollToBottom = useCallback(
+    (behavior: "instant" | "smooth" = "smooth") => {
+      const container = messagesContainerRef.current;
+      if (!container) return;
+
+      if (behavior === "instant") {
+        container.scrollTop = container.scrollHeight;
+      } else {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: "smooth",
+        });
+      }
+
       setIsScrolledUp(false);
       isScrolledUpRef.current = false;
       setUnreadWhileScrolled(0);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
@@ -427,6 +440,11 @@ export default function Chat() {
           isSameConv && detail.mensagens.length > prevTracker.count
             ? detail.mensagens.length - prevTracker.count
             : 0;
+        const hasNewIncoming =
+          addedCount > 0 ||
+          (isSameConv &&
+            Boolean(lastMsg?.id) &&
+            lastMsg?.id !== prevTracker.lastId);
 
         lastLoadedMsgCountRef.current = {
           conversaId,
@@ -435,12 +453,15 @@ export default function Chat() {
         };
 
         if (!isSameConv || !options.silent) {
-          setTimeout(() => scrollToBottom("auto"), 0);
-        } else if (addedCount > 0) {
+          pendingScrollBehaviorRef.current = "instant";
+          setIsScrolledUp(false);
+          isScrolledUpRef.current = false;
+          setUnreadWhileScrolled(0);
+        } else if (hasNewIncoming) {
           if (!isScrolledUpRef.current) {
-            setTimeout(() => scrollToBottom("smooth"), 20);
+            pendingScrollBehaviorRef.current = "smooth";
           } else {
-            setUnreadWhileScrolled((prev) => prev + addedCount);
+            setUnreadWhileScrolled((prev) => prev + Math.max(addedCount, 1));
           }
         }
       } catch (err) {
@@ -458,7 +479,7 @@ export default function Chat() {
         }
       }
     },
-    [scrollToBottom],
+    [],
   );
 
   // Carrega conversas iniciais ao autenticar
@@ -536,6 +557,10 @@ export default function Chat() {
     setRatingComment("");
     setShowRatingModal(false);
     setApiError(null);
+    pendingScrollBehaviorRef.current = "instant";
+    setIsScrolledUp(false);
+    isScrolledUpRef.current = false;
+    setUnreadWhileScrolled(0);
   }, [activeConversaId]);
 
   // Fecha modais e menus de ação com tecla Escape
@@ -562,6 +587,36 @@ export default function Chat() {
     const maxHeight = parseFloat(window.getComputedStyle(el).maxHeight) || 120;
     setIsInputScrollable(el.scrollHeight > maxHeight + 1);
   }, [inputText, activeConversaId]);
+
+  // Ancora no fim das mensagens assim que o DOM é atualizado (carregamento inicial, troca de conversa, abertura no mobile e novas mensagens)
+  useLayoutEffect(() => {
+    if (loadingConversations || loadingMessages || !activeConversaId) return;
+
+    const container = messagesContainerRef.current;
+    if (!container || container.clientHeight === 0) return;
+
+    const behavior = pendingScrollBehaviorRef.current;
+    if (!behavior) return;
+
+    pendingScrollBehaviorRef.current = null;
+    scrollToBottom(behavior);
+
+    if (behavior === "instant") {
+      const rafId = window.requestAnimationFrame(() => {
+        if (!isScrolledUpRef.current) {
+          scrollToBottom("instant");
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [
+    activeConversaId,
+    messages,
+    loadingConversations,
+    loadingMessages,
+    mobileView,
+    scrollToBottom,
+  ]);
 
   // Agrupa conversas por cliente para a gaveta administrativa
   const adminClients = useMemo<AdminClientGroup[]>(() => {
@@ -676,6 +731,10 @@ export default function Chat() {
   };
 
   const handleSelectAdminChat = (clientId: string, chatId: string) => {
+    pendingScrollBehaviorRef.current = "instant";
+    isScrolledUpRef.current = false;
+    setIsScrolledUp(false);
+    setUnreadWhileScrolled(0);
     setActiveConversaId(chatId);
     setExpandedClientIds((previous) => ({
       ...previous,
@@ -706,13 +765,14 @@ export default function Chat() {
 
     try {
       const created = await sendTextMessageApi(activeConversaId, text);
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       if (created) {
         setMessages((prev) => mergeUniqueMessages(prev, [created]));
       } else {
         await loadMessages(activeConversaId, { silent: true });
       }
       setInputText("");
-      setTimeout(() => scrollToBottom("smooth"), 30);
     } catch (err) {
       setApiError(
         err instanceof Error ? err.message : "Erro ao enviar mensagem.",
@@ -741,6 +801,8 @@ export default function Chat() {
 
     try {
       const result = await uploadChatFile3Step(activeConversaId, file);
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       if (result.arquivo) {
         setArquivos((prev) =>
           prev.some((a) => a.id === result.arquivo!.id)
@@ -752,7 +814,6 @@ export default function Chat() {
         setMessages((prev) => mergeUniqueMessages(prev, [result.mensagem!]));
       }
       await loadMessages(activeConversaId, { silent: true });
-      setTimeout(() => scrollToBottom("smooth"), 30);
     } catch (err) {
       setApiError(
         err instanceof Error ? err.message : "Erro ao enviar arquivo.",
@@ -956,6 +1017,8 @@ export default function Chat() {
         description: budgetDescription.trim() || undefined,
       });
 
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       setMessages((prev) => mergeUniqueMessages(prev, [created]));
       setActiveConversaDetail((prev) =>
         prev ? { ...prev, status_projeto: "AGUARDANDO_CLIENTE" } : prev,
@@ -973,7 +1036,6 @@ export default function Chat() {
       setBudgetAmountError("");
       setBudgetDescription("");
       setShowBudgetModal(false);
-      setTimeout(() => scrollToBottom("smooth"), 40);
     } catch (err) {
       setApiError(
         err instanceof Error
@@ -1009,6 +1071,8 @@ export default function Chat() {
       const nextStatus: StatusProjeto =
         decision === "ACEITA" ? "APROVADO" : "ORCAMENTO";
 
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       setMessages((prev) =>
         mergeUniqueMessages(
           prev.map((m) => (m.id === proposal.id ? proposal : m)),
@@ -1025,7 +1089,6 @@ export default function Chat() {
             : c,
         ),
       );
-      setTimeout(() => scrollToBottom("smooth"), 40);
     } catch (err) {
       setApiError(
         err instanceof Error
@@ -1075,6 +1138,8 @@ export default function Chat() {
       | null
       | undefined;
 
+    pendingScrollBehaviorRef.current = "smooth";
+    isScrolledUpRef.current = false;
     setMessages((prev) => {
       const mapped = prev.map((msg) => {
         if (msg.id !== details.mensagemId) return msg;
@@ -1113,7 +1178,6 @@ export default function Chat() {
     );
 
     setPropostaPagamentoSelecionada(null);
-    setTimeout(() => scrollToBottom("smooth"), 40);
   };
 
   const handleCloseChat = async () => {
