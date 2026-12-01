@@ -7,9 +7,7 @@ export const envSchema = z.object({
   VITE_SUPABASE_PUBLISHABLE_KEY: z
     .string({ message: "Chave publicável do Supabase é obrigatória" })
     .min(1, "Chave publicável do Supabase é obrigatória"),
-  VITE_MERCADO_PAGO_PUBLIC_KEY: z
-    .string({ message: "Chave pública do Mercado Pago é obrigatória" })
-    .min(1, "Chave pública do Mercado Pago é obrigatória"),
+  VITE_MERCADO_PAGO_TEST_PUBLIC_KEY: z.string().optional(),
   VITE_R2_PUBLIC_URL: z
     .string({ message: "URL pública do R2 é obrigatória" })
     .url("URL pública do R2 inválida"),
@@ -39,7 +37,7 @@ export const env = _env.success
   : {
       VITE_SUPABASE_URL: "https://placeholder-project.supabase.co",
       VITE_SUPABASE_PUBLISHABLE_KEY: "placeholder-anon-key",
-      VITE_MERCADO_PAGO_PUBLIC_KEY: "placeholder-public-key",
+      VITE_MERCADO_PAGO_TEST_PUBLIC_KEY: "placeholder-test-public-key",
       VITE_R2_PUBLIC_URL: "https://placeholder-r2-url.com",
       VITE_TURNSTILE_SITE_KEY: "0x4AAAAAAFabYKAT6aVT3YYq",
     };
