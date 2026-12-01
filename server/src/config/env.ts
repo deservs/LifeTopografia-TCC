@@ -12,19 +12,12 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url('A DATABASE_URL precisa ser uma URL válida').optional(),
   JWT_SECRET: z.string().min(1, 'O JWT_SECRET é obrigatório').optional(),
   RESEND_API_KEY: z.string().min(1, 'O RESEND_API_KEY é obrigatório').optional(),
-  MERCADO_PAGO_ACCESS_TOKEN: z
+  MERCADO_PAGO_TEST_ACCESS_TOKEN: z
     .string()
-    .min(1, 'O MERCADO_PAGO_ACCESS_TOKEN é obrigatório')
+    .min(1, 'O MERCADO_PAGO_TEST_ACCESS_TOKEN é obrigatório')
     .optional(),
-  MERCADO_PAGO_PUBLIC_KEY: z
-    .string()
-    .min(1, 'O MERCADO_PAGO_PUBLIC_KEY é obrigatório')
-    .optional(),
-  MERCADO_PAGO_SANDBOX: z.enum(['true', 'false']).optional(),
-  MERCADO_PAGO_TEST_PAYER_EMAIL: z
-    .string()
-    .email('O MERCADO_PAGO_TEST_PAYER_EMAIL precisa ser um e-mail válido')
-    .optional(),
+  MERCADO_PAGO_TEST_USER_ID: z.string().trim().min(1).optional(),
+  MERCADO_PAGO_SANDBOX: z.literal('true').default('true'),
 })
 
 const envSchemaWithSupabase = envSchema.extend({

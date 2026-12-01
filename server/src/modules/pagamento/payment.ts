@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import { MercadoPagoConfig, Payment } from "mercadopago";
-import type { PaymentCreateRequest } from "mercadopago/dist/clients/payment/create/types.js";
 import { env } from "../../config/env.js";
 import {
   ChatDomainError,
@@ -55,20 +53,119 @@ export type CheckProposalPaymentStatusResult =
     };
 
 function getMercadoPagoAccessToken(): string {
-  const accessToken = env.MERCADO_PAGO_ACCESS_TOKEN?.trim();
-  if (!accessToken) {
+  const accessToken = env.MERCADO_PAGO_TEST_ACCESS_TOKEN?.trim();
+  if (
+    !accessToken ||
+    accessToken.toLowerCase().includes("placeholder") ||
+    accessToken.toLowerCase().startsWith("seu-")
+  ) {
     throw new ChatDomainError(
       "PAYMENT_SERVICE_UNAVAILABLE",
-      "O processamento de pagamentos via Mercado Pago não está configurado no servidor.",
+      "O checkout está bloqueado até configurar o Access Token de teste do Mercado Pago no servidor.",
       503,
     );
   }
   return accessToken;
 }
 
-function getMercadoPagoPaymentClient(accessToken = getMercadoPagoAccessToken()): Payment {
-  const client = new MercadoPagoConfig({ accessToken });
-  return new Payment(client);
+function getProposalExternalReference(conversaId: string, mensagemId: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(`${conversaId}:${mensagemId}`)
+    .digest("hex");
+}
+
+async function assertSandboxSeller(accessToken: string): Promise<void> {
+  const expectedTestUserId = env.MERCADO_PAGO_TEST_USER_ID?.trim();
+  if (!expectedTestUserId || expectedTestUserId.toLowerCase().includes("seu-id")) {
+    throw new ChatDomainError(
+      "PAYMENT_SERVICE_UNAVAILABLE",
+      "O checkout está bloqueado até configurar o ID da conta vendedora de teste em MERCADO_PAGO_TEST_USER_ID.",
+      503,
+    );
+  }
+  let response: Response;
+  try {
+    response = await fetch("https://api.mercadolibre.com/users/me", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch {
+    throw new ChatDomainError(
+      "PAYMENT_SERVICE_UNAVAILABLE",
+      "Não foi possível validar a conta de teste do Mercado Pago. Nenhuma cobrança foi enviada.",
+      503,
+    );
+  }
+  const profile = asRecord(await response.json().catch(() => ({})));
+  const actualId = profile.id;
+  const actualUserId =
+    typeof actualId === "string" || typeof actualId === "number"
+      ? String(actualId)
+      : undefined;
+  if (!response.ok || actualUserId !== expectedTestUserId) {
+    throw new ChatDomainError(
+      "PAYMENT_SERVICE_UNAVAILABLE",
+      "O Access Token não pertence à conta de teste configurada. O checkout foi bloqueado e nenhuma cobrança foi enviada.",
+      503,
+    );
+  }
+}
+
+type MercadoPagoOrder = Record<string, unknown>;
+
+async function requestMercadoPagoOrder(
+  accessToken: string,
+  operation: "order.create" | "order.get",
+  body?: Record<string, unknown>,
+  orderId?: string,
+): Promise<MercadoPagoOrder> {
+  const response = await fetch(
+    operation === "order.create"
+      ? "https://api.mercadopago.com/v1/orders"
+      : `https://api.mercadopago.com/v1/orders/${encodeURIComponent(orderId ?? "")}`,
+    {
+      method: operation === "order.create" ? "POST" : "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(operation === "order.create"
+          ? { "X-Idempotency-Key": crypto.randomUUID() }
+          : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    },
+  );
+  const responseBody: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = asRecord(responseBody);
+    const causes = [detail.cause, detail.causes, detail.errors]
+      .flatMap((value) => (Array.isArray(value) ? value : value ? [value] : []))
+      .map((cause) => {
+        const causeRecord = asRecord(cause);
+        return {
+          code:
+            causeRecord.code ??
+            causeRecord.error ??
+            causeRecord.type,
+          description:
+            causeRecord.description ??
+            causeRecord.message ??
+            causeRecord.detail,
+        };
+      });
+    throw {
+      status: response.status,
+      error:
+        readOptionalString(detail, "error") ??
+        readOptionalString(detail, "code"),
+      message:
+        readOptionalString(detail, "message") ??
+        readOptionalString(detail, "error_description") ??
+        `HTTP ${response.status}`,
+      causes,
+    };
+  }
+  return asRecord(responseBody);
 }
 
 function getTokenPrefix(token: string): "TEST-" | "APP_USR-" | "CUSTOM" {
@@ -79,28 +176,6 @@ function getTokenPrefix(token: string): "TEST-" | "APP_USR-" | "CUSTOM" {
 
 function isMercadoPagoSandbox(accessToken: string): boolean {
   return accessToken.startsWith("TEST-") || env.MERCADO_PAGO_SANDBOX === "true";
-}
-
-function resolvePayerEmailForMercadoPago(
-  rawEmail: string,
-  userId: string,
-  accessToken: string,
-): string {
-  if (!isMercadoPagoSandbox(accessToken)) {
-    return rawEmail;
-  }
-
-  if (rawEmail.toLowerCase().endsWith("@testuser.com")) {
-    return rawEmail;
-  }
-
-  const configuredTestEmail = env.MERCADO_PAGO_TEST_PAYER_EMAIL?.trim();
-  if (configuredTestEmail) {
-    return configuredTestEmail;
-  }
-
-  const safeSuffix = userId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "buyer";
-  return `test_payer_${safeSuffix}@testuser.com`;
 }
 
 function extractMercadoPagoErrorDetails(
@@ -126,15 +201,43 @@ function extractMercadoPagoErrorDetails(
       ? [record.cause]
       : undefined;
 
-  console.error("[MercadoPago]", {
-    operation: context.operation,
-    tokenPrefix: context.tokenPrefix,
-    sandbox: context.sandbox,
-    status,
-    error: errorCode,
-    message: rawMessage,
-    causes,
+  const safeCauses = causes?.map((cause) => {
+    const causeRecord = asRecord(cause);
+    return {
+      code:
+        typeof causeRecord.code === 'string' ||
+        typeof causeRecord.code === 'number'
+          ? String(causeRecord.code)
+          : undefined,
+      description:
+        typeof causeRecord.description === 'string'
+          ? causeRecord.description.slice(0, 200)
+          : undefined,
+    };
   });
+
+  const hasPaymentScopeError =
+    status === 401 &&
+    (causes ?? []).some((cause) => {
+      const causeRecord = asRecord(cause);
+      const code = String(causeRecord.code ?? "");
+      const description =
+        typeof causeRecord.description === "string"
+          ? causeRecord.description.toLowerCase()
+          : "";
+      return (
+        code === "7" ||
+        description.includes("unauthorized use of live credentials")
+      );
+    });
+
+  if (hasPaymentScopeError) {
+    return (
+      "O Mercado Pago recusou esta credencial para Orders. Confirme que o Access Token foi " +
+      "copiado da seção Credenciais do ambiente Teste desta mesma aplicação Orders. " +
+      "Este checkout permanece bloqueado para credenciais de produção."
+    );
+  }
 
   const baseMessage = rawMessage ?? errorCode ?? fallbackMessage;
   const details: string[] = [];
@@ -144,18 +247,13 @@ function extractMercadoPagoErrorDetails(
   if (errorCode && errorCode !== baseMessage) {
     details.push(errorCode);
   }
-  if (causes && causes.length > 0) {
-    const serializedCauses = causes
-      .map((cause) => {
-        if (typeof cause === "string") return cause;
-        const causeObj = asRecord(cause);
-        const code = causeObj.code !== undefined ? String(causeObj.code) : "";
-        const desc =
-          typeof causeObj.description === "string" ? causeObj.description : "";
-        if (code && desc) return `${code}: ${desc}`;
-        return desc || code || JSON.stringify(cause);
-      })
-      .filter(Boolean)
+  if (safeCauses && safeCauses.length > 0) {
+    const serializedCauses = safeCauses
+      .map(({ code, description }) =>
+        code && description
+          ? `${code}: ${description}`
+          : description || code || "detalhes omitidos",
+      )
       .join("; ");
     if (serializedCauses) {
       details.push(`causes: ${serializedCauses}`);
@@ -307,8 +405,8 @@ export async function processProposalPayment(input: {
     readOptionalString(form, "payment_method_id") ??
     (isPixFlow ? "pix" : undefined);
 
-  const rawPayerEmail =
-    readOptionalString(formPayer, "email") ?? input.userEmail?.trim();
+  const brickPayerEmail = readOptionalString(formPayer, "email");
+  const rawPayerEmail = brickPayerEmail ?? input.userEmail?.trim();
 
   if (!rawPayerEmail) {
     throw new ChatDomainError(
@@ -319,13 +417,10 @@ export async function processProposalPayment(input: {
   }
 
   const accessToken = getMercadoPagoAccessToken();
+  await assertSandboxSeller(accessToken);
   const tokenPrefix = getTokenPrefix(accessToken);
   const sandbox = isMercadoPagoSandbox(accessToken);
-  const mpPayerEmail = resolvePayerEmailForMercadoPago(
-    rawPayerEmail,
-    input.userId,
-    accessToken,
-  );
+  const mpPayerEmail = rawPayerEmail;
 
   const idNumber = readOptionalString(formIdentification, "number");
   const idType = readOptionalString(formIdentification, "type");
@@ -333,22 +428,40 @@ export async function processProposalPayment(input: {
   const installments = readOptionalNumber(form, "installments");
   const issuerId = readOptionalNumber(form, "issuer_id");
 
-  const body: PaymentCreateRequest = {
-    transaction_amount: amountReais,
+  const paymentType = isPixFlow
+    ? "bank_transfer"
+    : input.paymentType === "debit_card" || input.selectedPaymentMethod === "debit_card"
+      ? "debit_card"
+      : "credit_card";
+  if (!isPixFlow && (!token || !paymentMethodId)) {
+    throw new ChatDomainError(
+      "INVALID_PAYMENT_DATA",
+      "Os dados seguros do cartão não chegaram completos ao servidor. Atualize o checkout e tente novamente.",
+      400,
+    );
+  }
+  const amount = amountReais.toFixed(2);
+  const body: Record<string, unknown> = {
+    type: "online",
+    processing_mode: "automatic",
+    capture_mode: "automatic",
+    total_amount: amount,
     description: parsed.serviceTitle.slice(0, 255),
-    external_reference: `${msg.conversa_id}:${msg.id}`,
-    metadata: {
-      conversa_id: msg.conversa_id,
-      mensagem_id: msg.id,
-      user_id: input.userId,
-      service_title: parsed.serviceTitle,
+    external_reference: getProposalExternalReference(msg.conversa_id, msg.id),
+    transactions: {
+      payments: [{
+        amount,
+        payment_method: {
+          id: paymentMethodId ?? "pix",
+          type: paymentType,
+          ...(!isPixFlow && token ? { token } : {}),
+          ...(!isPixFlow && installments ? { installments } : {}),
+        },
+      }],
     },
-    ...(paymentMethodId ? { payment_method_id: paymentMethodId } : {}),
-    ...(token ? { token } : {}),
-    ...(installments ? { installments } : {}),
-    ...(issuerId ? { issuer_id: issuerId } : {}),
     payer: {
       email: mpPayerEmail,
+      entity_type: "individual",
       ...(readOptionalString(formPayer, "first_name")
         ? { first_name: readOptionalString(formPayer, "first_name") }
         : {}),
@@ -361,31 +474,32 @@ export async function processProposalPayment(input: {
     },
   };
 
-  const mpPayment = getMercadoPagoPaymentClient(accessToken);
   let mpResponse;
   try {
-    mpResponse = await mpPayment.create({
-      body,
-      requestOptions: { idempotencyKey: crypto.randomUUID() },
-    });
+    mpResponse = await requestMercadoPagoOrder(accessToken, "order.create", body);
   } catch (err) {
     const mpMessage = extractMercadoPagoErrorDetails(
       err,
-      { operation: "payment.create", tokenPrefix, sandbox },
+      { operation: "order.create", tokenPrefix, sandbox },
       "Falha de comunicação com o Mercado Pago.",
     );
     throw new ChatDomainError("MERCADOPAGO_ERROR", mpMessage, 502);
   }
 
-  const paymentId = mpResponse.id ? String(mpResponse.id) : "";
-  const status = (mpResponse.status ?? "").toLowerCase();
+  const paymentId = readOptionalString(mpResponse, "id") ?? "";
+  const orderStatus = (readOptionalString(mpResponse, "status") ?? "").toLowerCase();
+  const transactions = asRecord(mpResponse.transactions);
+  const payments = Array.isArray(transactions.payments) ? transactions.payments : [];
+  const transaction = asRecord(payments[0]);
+  const mpMethod = asRecord(transaction.payment_method);
+  const status = (readOptionalString(transaction, "status") ?? orderStatus).toLowerCase();
   const paymentMethodLabel = formatPaymentMethodLabel(
-    mpResponse.payment_method_id ?? paymentMethodId,
-    mpResponse.payment_type_id ?? input.paymentType,
+    readOptionalString(mpMethod, "id") ?? paymentMethodId,
+    readOptionalString(mpMethod, "type") ?? paymentType,
   );
 
-  if (status === "approved") {
-    const approvedAt = mpResponse.date_approved ?? new Date().toISOString();
+  if (status === "processed" || orderStatus === "processed") {
+    const approvedAt = readOptionalString(mpResponse, "last_updated_date") ?? new Date().toISOString();
     const marked = await markProposalAsPaid(input.userId, msg, parsed, {
       paymentId,
       paidAt: approvedAt,
@@ -402,24 +516,23 @@ export async function processProposalPayment(input: {
     };
   }
 
-  const txData = mpResponse.point_of_interaction?.transaction_data;
-  if ((status === "pending" || status === "in_process") && txData?.qr_code) {
+  if ((status === "action_required" || status === "processing") && readOptionalString(mpMethod, "qr_code")) {
     return {
       status: "pending_pix",
       pix: {
-        qrCode: txData.qr_code,
-        qrCodeBase64: txData.qr_code_base64 ?? undefined,
-        ticketUrl: txData.ticket_url ?? undefined,
-        expiresAt: formatPixExpiration(mpResponse.date_of_expiration),
+        qrCode: readOptionalString(mpMethod, "qr_code")!,
+        qrCodeBase64: readOptionalString(mpMethod, "qr_code_base64"),
+        ticketUrl: readOptionalString(mpMethod, "ticket_url"),
+        expiresAt: formatPixExpiration(readOptionalString(transaction, "date_of_expiration")),
         paymentId,
       },
     };
   }
 
-  if (status === "pending" || status === "in_process") {
+  if (status === "action_required" || status === "processing") {
     return {
       status: "rejected",
-      code: mpResponse.status_detail ?? "PAYMENT_IN_PROCESS",
+      code: readOptionalString(transaction, "status_detail") ?? "PAYMENT_IN_PROCESS",
       message:
         "Seu pagamento ficou em análise pelo Mercado Pago. Aguarde a confirmação ou tente outro meio.",
     };
@@ -427,8 +540,8 @@ export async function processProposalPayment(input: {
 
   return {
     status: "rejected",
-    code: mpResponse.status_detail ?? "PAYMENT_REJECTED",
-    message: mapMercadoPagoRejectionMessage(mpResponse.status_detail),
+    code: readOptionalString(transaction, "status_detail") ?? readOptionalString(mpResponse, "status_detail") ?? "PAYMENT_REJECTED",
+    message: mapMercadoPagoRejectionMessage(readOptionalString(transaction, "status_detail")),
   };
 }
 
@@ -457,15 +570,15 @@ export async function checkProposalPaymentStatus(input: {
   }
 
   const accessToken = getMercadoPagoAccessToken();
-  const mpPayment = getMercadoPagoPaymentClient(accessToken);
+  await assertSandboxSeller(accessToken);
   let mpResponse;
   try {
-    mpResponse = await mpPayment.get({ id: input.paymentId });
+    mpResponse = await requestMercadoPagoOrder(accessToken, "order.get", undefined, input.paymentId);
   } catch (err) {
     const mpMessage = extractMercadoPagoErrorDetails(
       err,
       {
-        operation: "payment.get",
+        operation: "order.get",
         tokenPrefix: getTokenPrefix(accessToken),
         sandbox: isMercadoPagoSandbox(accessToken),
       },
@@ -474,8 +587,8 @@ export async function checkProposalPaymentStatus(input: {
     throw new ChatDomainError("MERCADOPAGO_ERROR", mpMessage, 502);
   }
 
-  const expectedRef = `${msg.conversa_id}:${msg.id}`;
-  if (mpResponse.external_reference !== expectedRef) {
+  const expectedRef = getProposalExternalReference(msg.conversa_id, msg.id);
+  if (readOptionalString(mpResponse, "external_reference") !== expectedRef) {
     throw new ChatDomainError(
       "FORBIDDEN",
       "Pagamento não pertence a esta proposta.",
@@ -483,13 +596,17 @@ export async function checkProposalPaymentStatus(input: {
     );
   }
 
-  const status = (mpResponse.status ?? "").toLowerCase();
-  if (status === "approved") {
-    const paymentId = mpResponse.id ? String(mpResponse.id) : input.paymentId;
-    const approvedAt = mpResponse.date_approved ?? new Date().toISOString();
+  const transactions = asRecord(mpResponse.transactions);
+  const payments = Array.isArray(transactions.payments) ? transactions.payments : [];
+  const transaction = asRecord(payments[0]);
+  const mpMethod = asRecord(transaction.payment_method);
+  const status = (readOptionalString(transaction, "status") ?? readOptionalString(mpResponse, "status") ?? "").toLowerCase();
+  if (status === "processed" || readOptionalString(mpResponse, "status") === "processed") {
+    const paymentId = input.paymentId;
+    const approvedAt = readOptionalString(mpResponse, "last_updated_date") ?? new Date().toISOString();
     const paymentMethodLabel = formatPaymentMethodLabel(
-      mpResponse.payment_method_id,
-      mpResponse.payment_type_id,
+      readOptionalString(mpMethod, "id"),
+      readOptionalString(mpMethod, "type"),
     );
     const marked = await markProposalAsPaid(input.userId, msg, parsed, {
       paymentId,
@@ -507,13 +624,13 @@ export async function checkProposalPaymentStatus(input: {
     };
   }
 
-  if (status === "pending" || status === "in_process") {
+  if (status === "action_required" || status === "processing") {
     return { status: "pending" };
   }
 
   return {
     status: "rejected",
-    code: mpResponse.status_detail ?? "PAYMENT_REJECTED",
-    message: mapMercadoPagoRejectionMessage(mpResponse.status_detail),
+    code: readOptionalString(transaction, "status_detail") ?? readOptionalString(mpResponse, "status_detail") ?? "PAYMENT_REJECTED",
+    message: mapMercadoPagoRejectionMessage(readOptionalString(transaction, "status_detail")),
   };
 }

@@ -26,12 +26,14 @@ type PaymentOnSubmit = PaymentComponentProps["onSubmit"];
 type PaymentOnError = NonNullable<PaymentComponentProps["onError"]>;
 
 const MP_PUBLIC_KEY = (
-  import.meta.env.VITE_MERCADO_PAGO_PUBLIC_KEY ||
-  import.meta.env.VITE_MP_PUBLIC_KEY
+  import.meta.env.VITE_MERCADO_PAGO_TEST_PUBLIC_KEY || ""
 ).trim();
 
 const isPublicKeyConfigured =
   MP_PUBLIC_KEY.length > 0 && !MP_PUBLIC_KEY.startsWith("placeholder");
+const TEST_PAYER_EMAIL = (
+  import.meta.env.VITE_MERCADO_PAGO_TEST_PAYER_EMAIL || ""
+).trim();
 
 let isMercadoPagoInitialized = false;
 
@@ -123,7 +125,7 @@ export default function Pagamento({
     valorPedido > 0
       ? Number(valorPedido.toFixed(2))
       : 0;
-  const resolvedEmail = payerEmail?.trim() || undefined;
+  const resolvedEmail = TEST_PAYER_EMAIL || payerEmail?.trim() || undefined;
 
   const [uiState, setUiState] = useState<PaymentUiState>(initialUiState);
   const [isBrickReady, setIsBrickReady] = useState(false);
@@ -653,11 +655,11 @@ export default function Pagamento({
 
                       {!isPublicKeyConfigured ? (
                         <div className="mp-config-alert" role="alert">
-                          <strong>Chave pública não configurada</strong>
+                          <strong>Chave pública de teste não configurada</strong>
                           <p>
-                            Defina <code>VITE_MERCADO_PAGO_PUBLIC_KEY</code> no
-                            arquivo <code>.env</code> para habilitar o Payment
-                            Brick do Mercado Pago.
+                            Defina <code>VITE_MERCADO_PAGO_TEST_PUBLIC_KEY</code>
+                            no arquivo <code>.env</code> com a chave do ambiente
+                            Teste do Mercado Pago para habilitar o Payment Brick.
                           </p>
                         </div>
                       ) : (
