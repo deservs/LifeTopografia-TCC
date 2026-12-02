@@ -2457,3 +2457,143 @@
     font-size: 0.64rem;
   }
 }
+
+/* =========================================================
+   AVISO DE ACESSO LIMITADO (STATUS AFASTADO)
+   ========================================================= */
+
+.chat-page.chat-page--limited {
+  min-height: 70dvh;
+  background-color: #f8fafc;
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  height: auto;
+  overflow: visible;
+}
+
+.chat-main.chat-main--limited {
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+  padding: 48px 18px 64px;
+  overflow: visible;
+}
+
+.chat-limited-access-card {
+  width: min(100%, 560px);
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+  padding: 40px 32px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.chat-limited-access-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background-color: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.chat-limited-access-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  padding: 4px 12px;
+  border-radius: 12px;
+  text-transform: uppercase;
+  background-color: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+  margin-bottom: 12px;
+}
+
+.chat-limited-access-title {
+  font-family: "Poppins", sans-serif;
+  font-size: clamp(1.35rem, 4vw, 1.75rem);
+  font-weight: 700;
+  color: #0b50bd;
+  margin: 0 0 14px;
+  line-height: 1.25;
+}
+
+.chat-limited-access-divider {
+  max-width: 240px;
+  margin-bottom: 20px;
+}
+
+.chat-limited-access-message {
+  margin: 0 0 28px;
+  max-width: 440px;
+  font-size: 0.98rem;
+  line-height: 1.65;
+  color: #475569;
+}
+
+.chat-limited-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.chat-limited-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.15s ease;
+}
+
+.chat-limited-btn--primary {
+  background-color: #0b50bd;
+  color: #ffffff;
+  border: 1px solid #0b50bd;
+}
+
+.chat-limited-btn--primary:hover {
+  background-color: #083d94;
+}
+
+.chat-limited-btn--secondary {
+  background-color: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+}
+
+.chat-limited-btn--secondary:hover {
+  background-color: #f8fafc;
+}
+
+@media (max-width: 480px) {
+  .chat-limited-access-card {
+    padding: 28px 20px;
+  }
+
+  .chat-limited-btn {
+    width: 100%;
+  }
+}

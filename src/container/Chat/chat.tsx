@@ -12,6 +12,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  Link,
   useLocation,
   useNavigate,
   useSearchParams,
@@ -20,6 +21,7 @@ import DxfViewer from "../../components/DxfViewer/DxfViewer";
 import type { PaymentApprovedDetails } from "../../components/Pop-Up/Pagamento/pagamento.types";
 import { useAuth } from "../../hook/useAuth";
 import {
+  ChatApiError,
   checkProposalPaymentStatusApi,
   createBudgetProposalApi,
   fetchConversationMessages,
@@ -207,6 +209,9 @@ export default function Chat() {
   const fallbackIsStaff =
     user?.role === "ADMIN" || user?.role === "AUXILIAR";
 
+  const [accessLimitedByApi, setAccessLimitedByApi] = useState(false);
+  const isUserSuspended = user?.status === "AFASTADO" || accessLimitedByApi;
+
   const [isStaff, setIsStaff] = useState<boolean>(fallbackIsStaff);
   const [conversas, setConversas] = useState<EnrichedConversa[]>([]);
   const [activeConversaId, setActiveConversaId] = useState<string | null>(null);
@@ -220,7 +225,9 @@ export default function Chat() {
   >({});
 
   // Estados de carregamento, bloqueio e erro
-  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [loadingConversations, setLoadingConversations] = useState(
+    () => user?.status !== "AFASTADO",
+  );
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -384,6 +391,21 @@ export default function Chat() {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          err instanceof ChatApiError &&
+          err.status === 403 &&
+          err.code === "ACCOUNT_SUSPENDED"
+        ) {
+          setAccessLimitedByApi(true);
+          setConversas([]);
+          setActiveConversaId(null);
+          setActiveConversaDetail(null);
+          setMessages([]);
+          setArquivos([]);
+          setAvaliacao(null);
+          setApiError(null);
+          return;
+        }
         if (!options.silent) {
           setApiError(
             err instanceof Error
@@ -466,6 +488,21 @@ export default function Chat() {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          err instanceof ChatApiError &&
+          err.status === 403 &&
+          err.code === "ACCOUNT_SUSPENDED"
+        ) {
+          setAccessLimitedByApi(true);
+          setConversas([]);
+          setActiveConversaId(null);
+          setActiveConversaDetail(null);
+          setMessages([]);
+          setArquivos([]);
+          setAvaliacao(null);
+          setApiError(null);
+          return;
+        }
         if (!options.silent) {
           setApiError(
             err instanceof Error
@@ -484,15 +521,18 @@ export default function Chat() {
 
   // Carrega conversas iniciais ao autenticar
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || isUserSuspended) {
+      setLoadingConversations(false);
+      return;
+    }
     const controller = new AbortController();
     void loadConversations({ signal: controller.signal });
     return () => controller.abort();
-  }, [user?.id, loadConversations]);
+  }, [user?.id, isUserSuspended, loadConversations]);
 
   // Carrega mensagens ao selecionar uma conversa
   useEffect(() => {
-    if (!activeConversaId) {
+    if (isUserSuspended || !activeConversaId) {
       setActiveConversaDetail(null);
       setMessages([]);
       setArquivos([]);
@@ -503,11 +543,11 @@ export default function Chat() {
     const controller = new AbortController();
     void loadMessages(activeConversaId, { signal: controller.signal });
     return () => controller.abort();
-  }, [activeConversaId, loadMessages]);
+  }, [activeConversaId, isUserSuspended, loadMessages]);
 
   // Polling leve (5s) apenas enquanto a aba estiver visível
   useEffect(() => {
-    if (!user?.id || !activeConversaId) return;
+    if (!user?.id || !activeConversaId || isUserSuspended) return;
 
     const runPoll = async () => {
       if (
@@ -542,7 +582,7 @@ export default function Chat() {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [user?.id, activeConversaId, loadMessages, loadConversations]);
+  }, [user?.id, activeConversaId, isUserSuspended, loadMessages, loadConversations]);
 
   // Limpa controles temporários ao trocar de atendimento
   useEffect(() => {
@@ -1310,6 +1350,77 @@ export default function Chat() {
         )
       );
     });
+
+  if (isUserSuspended) {
+    return (
+      <>
+        <title>Acesso Limitado ao Chat - Life Topografia</title>
+        <meta
+          name="description"
+          content="Seu acesso ao chat da Life Topografia está temporariamente limitado."
+        />
+        <div className="chat-page chat-page--limited">
+          <main className="chat-main chat-main--limited">
+            <section
+              className="chat-limited-access-card"
+              role="alert"
+              aria-labelledby="chat-limited-access-title"
+            >
+              <div className="chat-limited-access-icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="32"
+                  height="32"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+              </div>
+              <span className="chat-limited-access-badge">ACESSO LIMITADO</span>
+              <h1
+                id="chat-limited-access-title"
+                className="chat-limited-access-title"
+              >
+                Acesso ao chat indisponível
+              </h1>
+              <div
+                className="title-divider chat-limited-access-divider"
+                aria-hidden="true"
+              >
+                <span className="line" />
+                <span className="rhombus" />
+                <span className="line" />
+              </div>
+              <p className="chat-limited-access-message">
+                Seu acesso a este chat foi limitado. Por favor, consulte a
+                empresa a qual você faz parte ou o administrador para mais
+                informações.
+              </p>
+              <div className="chat-limited-access-actions">
+                <Link
+                  to="/perfil"
+                  className="chat-limited-btn chat-limited-btn--primary"
+                >
+                  Ir para meu perfil
+                </Link>
+                <Link
+                  to="/"
+                  className="chat-limited-btn chat-limited-btn--secondary"
+                >
+                  Voltar ao início
+                </Link>
+              </div>
+            </section>
+          </main>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
