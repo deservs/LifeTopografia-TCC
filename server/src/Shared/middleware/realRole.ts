@@ -44,7 +44,7 @@ export default async function getRealRole(
   if (normalizedStatus === "AFASTADO") {
     throw new ChatDomainError(
       "ACCOUNT_SUSPENDED",
-      "Sua conta está afastada e sem acesso ao chat.",
+      "Seu acesso a este chat foi limitado. Por favor, consulte a empresa em que você está inserido ou o administrador para mais informações.",
       403,
     );
   }

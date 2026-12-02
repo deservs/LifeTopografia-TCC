@@ -101,6 +101,21 @@ export interface ConversationDetailResponse {
   avaliacao: AvaliacaoRow | null;
 }
 
+export class ChatApiError extends Error {
+  public readonly status?: number;
+  public readonly code?: string;
+
+  constructor(
+    message: string,
+    options?: { status?: number; code?: string },
+  ) {
+    super(message);
+    this.name = "ChatApiError";
+    this.status = options?.status;
+    this.code = options?.code;
+  }
+}
+
 const MAX_SIZE_BY_MIME: Record<UploadMimeType, number> = {
   "application/pdf": 20 * 1024 * 1024,
   "application/dxf": 5 * 1024 * 1024,
@@ -208,8 +223,9 @@ export async function fetchConversations(
   });
   console.log("Resposta da API de conversas:", jwt);
   if (!response.ok) {
-    throw new Error(
+    throw new ChatApiError(
       response.message ?? "Não foi possível carregar as conversas.",
+      { status: response.status, code: response.code },
     );
   }
 
@@ -229,8 +245,9 @@ export async function fetchConversationMessages(
   );
 
   if (!response.ok) {
-    throw new Error(
+    throw new ChatApiError(
       response.message ?? "Não foi possível carregar o histórico da conversa.",
+      { status: response.status, code: response.code },
     );
   }
 

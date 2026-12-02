@@ -20,6 +20,7 @@ interface ServicoFaqRow {
   descricao_curta: string;
   descricao_longa: string | null;
   imagem_url: string | null;
+  created_at?: string;
 }
 
 const FAQ_DATA: FaqItem[] = [
@@ -93,11 +94,21 @@ export default function FAQ() {
       if (!active || !response.ok || !Array.isArray(response.data)) return;
       if (response.data.length === 0) return;
 
-      const mapped: FaqItem[] = response.data.map((row) => {
-        const cleanTitle = row.titulo.trim().replace(/^\d+\.\s*/, "");
+      const orderedRows = [...response.data].sort((a, b) => {
+        const timeA = a.created_at ? Date.parse(a.created_at) : Number.NaN;
+        const timeB = b.created_at ? Date.parse(b.created_at) : Number.NaN;
+        if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+          return timeA - timeB;
+        }
+        return a.id - b.id;
+      });
+
+      const mapped: FaqItem[] = orderedRows.map((row, index) => {
+        const cleanTitle =
+          row.titulo.trim().replace(/^\d+\.\s*/, "") || row.titulo.trim();
         return {
           id: `db-${row.id}`,
-          question: cleanTitle || row.titulo.trim(),
+          question: `${FAQ_DATA.length + index + 1}. ${cleanTitle}`,
           answer: row.descricao_longa?.trim() || row.descricao_curta,
           shortDescription:
             row.descricao_longa?.trim() &&
@@ -109,7 +120,7 @@ export default function FAQ() {
         };
       });
 
-      setFaqItems([...mapped, ...FAQ_DATA]);
+      setFaqItems([...FAQ_DATA, ...mapped]);
     }
 
     void loadDynamicFaq();
@@ -125,16 +136,19 @@ export default function FAQ() {
     );
   };
 
-  const filteredFaq = faqItems.filter(
-    (item) =>
-      item.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.answer.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (item.shortDescription ?? "")
-        .toLowerCase()
-        .includes(searchTerm.toLowerCase()),
-  );
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const hasSearch = normalizedSearch.length > 0;
 
-  const visibleFaq = filteredFaq;
+  const visibleFaq = hasSearch
+    ? faqItems.filter(
+        (item) =>
+          item.question.toLowerCase().includes(normalizedSearch) ||
+          item.answer.toLowerCase().includes(normalizedSearch) ||
+          (item.shortDescription ?? "")
+            .toLowerCase()
+            .includes(normalizedSearch),
+      )
+    : FAQ_DATA;
 
   const expandAll = () => {
     setOpenItemIds(visibleFaq.map((item) => item.id));

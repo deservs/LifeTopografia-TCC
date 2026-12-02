@@ -143,6 +143,20 @@ async function getUserProfileStatus(userId: string): Promise<string | null> {
   return data?.status?.trim().toUpperCase() ?? null;
 }
 
+const CHAT_LIMITED_ACCESS_MESSAGE =
+  "Seu acesso a este chat foi limitado. Por favor, consulte a empresa em que você está inserido ou o administrador para mais informações.";
+
+async function assertUserNotSuspended(userId: string): Promise<void> {
+  const status = await getUserProfileStatus(userId);
+  if (status === "AFASTADO") {
+    throw new ChatDomainError(
+      "ACCOUNT_SUSPENDED",
+      CHAT_LIMITED_ACCESS_MESSAGE,
+      403,
+    );
+  }
+}
+
 async function resolveClientOwnerId(
   userId: string,
   role: string,
@@ -188,6 +202,13 @@ async function assertUserNotInactive(
   role?: string,
 ): Promise<void> {
   const status = await getUserProfileStatus(userId);
+  if (status === "AFASTADO") {
+    throw new ChatDomainError(
+      "ACCOUNT_SUSPENDED",
+      CHAT_LIMITED_ACCESS_MESSAGE,
+      403,
+    );
+  }
   if (status === "INATIVO") {
     throw new ChatDomainError(
       "ACCOUNT_INACTIVE",
@@ -219,6 +240,8 @@ async function assertChatAccess(
   conversaId: string,
   requiredHelperPermission: ChatHelperPermission = "responder_chat",
 ): Promise<ChatAccessResult> {
+  await assertUserNotSuspended(userId);
+
   const { data: chatData, error: chatError } = await supabaseAdmin
     .from("conversas")
     .select("id, remetente_id, destinatario_id, status_projeto, created_at")
@@ -334,6 +357,8 @@ export async function listConversations(
   userId: string,
   role: string,
 ): Promise<{ isStaff: boolean; conversas: EnrichedConversa[] }> {
+  await assertUserNotSuspended(userId);
+
   let helperScope: AllowedHelperScope | null = null;
 
   if (role === "AUXILIAR") {
@@ -1322,6 +1347,8 @@ export async function getChatFileDownloadUrl(
   role: string,
   arquivoId: string,
 ): Promise<{ downloadUrl: string; nomeArquivo: string }> {
+  await assertUserNotSuspended(userId);
+
   const { data: arquivoRes, error: arquivoError } = await supabaseAdmin
     .from("arquivos_chat")
     .select("id, conversa_id, nome_arquivo, url_arquivo")

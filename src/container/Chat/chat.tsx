@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  Link,
   useLocation,
   useNavigate,
   useSearchParams,
@@ -19,6 +21,7 @@ import DxfViewer from "../../components/DxfViewer/DxfViewer";
 import type { PaymentApprovedDetails } from "../../components/Pop-Up/Pagamento/pagamento.types";
 import { useAuth } from "../../hook/useAuth";
 import {
+  ChatApiError,
   checkProposalPaymentStatusApi,
   createBudgetProposalApi,
   fetchConversationMessages,
@@ -206,6 +209,9 @@ export default function Chat() {
   const fallbackIsStaff =
     user?.role === "ADMIN" || user?.role === "AUXILIAR";
 
+  const [accessLimitedByApi, setAccessLimitedByApi] = useState(false);
+  const isUserSuspended = user?.status === "AFASTADO" || accessLimitedByApi;
+
   const [isStaff, setIsStaff] = useState<boolean>(fallbackIsStaff);
   const [conversas, setConversas] = useState<EnrichedConversa[]>([]);
   const [activeConversaId, setActiveConversaId] = useState<string | null>(null);
@@ -219,7 +225,9 @@ export default function Chat() {
   >({});
 
   // Estados de carregamento, bloqueio e erro
-  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [loadingConversations, setLoadingConversations] = useState(
+    () => user?.status !== "AFASTADO",
+  );
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -276,6 +284,9 @@ export default function Chat() {
   const [isInputScrollable, setIsInputScrollable] = useState(false);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const isScrolledUpRef = useRef(false);
+  const pendingScrollBehaviorRef = useRef<"instant" | "smooth" | null>(
+    "instant",
+  );
   const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(0);
   const [mobileView, setMobileView] = useState<"list" | "chat">(() =>
     fallbackIsStaff ? "list" : "chat",
@@ -287,17 +298,26 @@ export default function Chat() {
     setBudgetAmountError("");
   };
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior,
-      });
+  const scrollToBottom = useCallback(
+    (behavior: "instant" | "smooth" = "smooth") => {
+      const container = messagesContainerRef.current;
+      if (!container) return;
+
+      if (behavior === "instant") {
+        container.scrollTop = container.scrollHeight;
+      } else {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: "smooth",
+        });
+      }
+
       setIsScrolledUp(false);
       isScrolledUpRef.current = false;
       setUnreadWhileScrolled(0);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
@@ -371,6 +391,21 @@ export default function Chat() {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          err instanceof ChatApiError &&
+          err.status === 403 &&
+          err.code === "ACCOUNT_SUSPENDED"
+        ) {
+          setAccessLimitedByApi(true);
+          setConversas([]);
+          setActiveConversaId(null);
+          setActiveConversaDetail(null);
+          setMessages([]);
+          setArquivos([]);
+          setAvaliacao(null);
+          setApiError(null);
+          return;
+        }
         if (!options.silent) {
           setApiError(
             err instanceof Error
@@ -427,6 +462,11 @@ export default function Chat() {
           isSameConv && detail.mensagens.length > prevTracker.count
             ? detail.mensagens.length - prevTracker.count
             : 0;
+        const hasNewIncoming =
+          addedCount > 0 ||
+          (isSameConv &&
+            Boolean(lastMsg?.id) &&
+            lastMsg?.id !== prevTracker.lastId);
 
         lastLoadedMsgCountRef.current = {
           conversaId,
@@ -435,16 +475,34 @@ export default function Chat() {
         };
 
         if (!isSameConv || !options.silent) {
-          setTimeout(() => scrollToBottom("auto"), 0);
-        } else if (addedCount > 0) {
+          pendingScrollBehaviorRef.current = "instant";
+          setIsScrolledUp(false);
+          isScrolledUpRef.current = false;
+          setUnreadWhileScrolled(0);
+        } else if (hasNewIncoming) {
           if (!isScrolledUpRef.current) {
-            setTimeout(() => scrollToBottom("smooth"), 20);
+            pendingScrollBehaviorRef.current = "smooth";
           } else {
-            setUnreadWhileScrolled((prev) => prev + addedCount);
+            setUnreadWhileScrolled((prev) => prev + Math.max(addedCount, 1));
           }
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          err instanceof ChatApiError &&
+          err.status === 403 &&
+          err.code === "ACCOUNT_SUSPENDED"
+        ) {
+          setAccessLimitedByApi(true);
+          setConversas([]);
+          setActiveConversaId(null);
+          setActiveConversaDetail(null);
+          setMessages([]);
+          setArquivos([]);
+          setAvaliacao(null);
+          setApiError(null);
+          return;
+        }
         if (!options.silent) {
           setApiError(
             err instanceof Error
@@ -458,20 +516,23 @@ export default function Chat() {
         }
       }
     },
-    [scrollToBottom],
+    [],
   );
 
   // Carrega conversas iniciais ao autenticar
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || isUserSuspended) {
+      setLoadingConversations(false);
+      return;
+    }
     const controller = new AbortController();
     void loadConversations({ signal: controller.signal });
     return () => controller.abort();
-  }, [user?.id, loadConversations]);
+  }, [user?.id, isUserSuspended, loadConversations]);
 
   // Carrega mensagens ao selecionar uma conversa
   useEffect(() => {
-    if (!activeConversaId) {
+    if (isUserSuspended || !activeConversaId) {
       setActiveConversaDetail(null);
       setMessages([]);
       setArquivos([]);
@@ -482,11 +543,11 @@ export default function Chat() {
     const controller = new AbortController();
     void loadMessages(activeConversaId, { signal: controller.signal });
     return () => controller.abort();
-  }, [activeConversaId, loadMessages]);
+  }, [activeConversaId, isUserSuspended, loadMessages]);
 
   // Polling leve (5s) apenas enquanto a aba estiver visível
   useEffect(() => {
-    if (!user?.id || !activeConversaId) return;
+    if (!user?.id || !activeConversaId || isUserSuspended) return;
 
     const runPoll = async () => {
       if (
@@ -521,7 +582,7 @@ export default function Chat() {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [user?.id, activeConversaId, loadMessages, loadConversations]);
+  }, [user?.id, activeConversaId, isUserSuspended, loadMessages, loadConversations]);
 
   // Limpa controles temporários ao trocar de atendimento
   useEffect(() => {
@@ -536,6 +597,10 @@ export default function Chat() {
     setRatingComment("");
     setShowRatingModal(false);
     setApiError(null);
+    pendingScrollBehaviorRef.current = "instant";
+    setIsScrolledUp(false);
+    isScrolledUpRef.current = false;
+    setUnreadWhileScrolled(0);
   }, [activeConversaId]);
 
   // Fecha modais e menus de ação com tecla Escape
@@ -562,6 +627,36 @@ export default function Chat() {
     const maxHeight = parseFloat(window.getComputedStyle(el).maxHeight) || 120;
     setIsInputScrollable(el.scrollHeight > maxHeight + 1);
   }, [inputText, activeConversaId]);
+
+  // Ancora no fim das mensagens assim que o DOM é atualizado (carregamento inicial, troca de conversa, abertura no mobile e novas mensagens)
+  useLayoutEffect(() => {
+    if (loadingConversations || loadingMessages || !activeConversaId) return;
+
+    const container = messagesContainerRef.current;
+    if (!container || container.clientHeight === 0) return;
+
+    const behavior = pendingScrollBehaviorRef.current;
+    if (!behavior) return;
+
+    pendingScrollBehaviorRef.current = null;
+    scrollToBottom(behavior);
+
+    if (behavior === "instant") {
+      const rafId = window.requestAnimationFrame(() => {
+        if (!isScrolledUpRef.current) {
+          scrollToBottom("instant");
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [
+    activeConversaId,
+    messages,
+    loadingConversations,
+    loadingMessages,
+    mobileView,
+    scrollToBottom,
+  ]);
 
   // Agrupa conversas por cliente para a gaveta administrativa
   const adminClients = useMemo<AdminClientGroup[]>(() => {
@@ -676,6 +771,10 @@ export default function Chat() {
   };
 
   const handleSelectAdminChat = (clientId: string, chatId: string) => {
+    pendingScrollBehaviorRef.current = "instant";
+    isScrolledUpRef.current = false;
+    setIsScrolledUp(false);
+    setUnreadWhileScrolled(0);
     setActiveConversaId(chatId);
     setExpandedClientIds((previous) => ({
       ...previous,
@@ -706,13 +805,14 @@ export default function Chat() {
 
     try {
       const created = await sendTextMessageApi(activeConversaId, text);
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       if (created) {
         setMessages((prev) => mergeUniqueMessages(prev, [created]));
       } else {
         await loadMessages(activeConversaId, { silent: true });
       }
       setInputText("");
-      setTimeout(() => scrollToBottom("smooth"), 30);
     } catch (err) {
       setApiError(
         err instanceof Error ? err.message : "Erro ao enviar mensagem.",
@@ -741,6 +841,8 @@ export default function Chat() {
 
     try {
       const result = await uploadChatFile3Step(activeConversaId, file);
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       if (result.arquivo) {
         setArquivos((prev) =>
           prev.some((a) => a.id === result.arquivo!.id)
@@ -752,7 +854,6 @@ export default function Chat() {
         setMessages((prev) => mergeUniqueMessages(prev, [result.mensagem!]));
       }
       await loadMessages(activeConversaId, { silent: true });
-      setTimeout(() => scrollToBottom("smooth"), 30);
     } catch (err) {
       setApiError(
         err instanceof Error ? err.message : "Erro ao enviar arquivo.",
@@ -956,6 +1057,8 @@ export default function Chat() {
         description: budgetDescription.trim() || undefined,
       });
 
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       setMessages((prev) => mergeUniqueMessages(prev, [created]));
       setActiveConversaDetail((prev) =>
         prev ? { ...prev, status_projeto: "AGUARDANDO_CLIENTE" } : prev,
@@ -973,7 +1076,6 @@ export default function Chat() {
       setBudgetAmountError("");
       setBudgetDescription("");
       setShowBudgetModal(false);
-      setTimeout(() => scrollToBottom("smooth"), 40);
     } catch (err) {
       setApiError(
         err instanceof Error
@@ -1009,6 +1111,8 @@ export default function Chat() {
       const nextStatus: StatusProjeto =
         decision === "ACEITA" ? "APROVADO" : "ORCAMENTO";
 
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
       setMessages((prev) =>
         mergeUniqueMessages(
           prev.map((m) => (m.id === proposal.id ? proposal : m)),
@@ -1025,7 +1129,6 @@ export default function Chat() {
             : c,
         ),
       );
-      setTimeout(() => scrollToBottom("smooth"), 40);
     } catch (err) {
       setApiError(
         err instanceof Error
@@ -1075,6 +1178,8 @@ export default function Chat() {
       | null
       | undefined;
 
+    pendingScrollBehaviorRef.current = "smooth";
+    isScrolledUpRef.current = false;
     setMessages((prev) => {
       const mapped = prev.map((msg) => {
         if (msg.id !== details.mensagemId) return msg;
@@ -1113,7 +1218,6 @@ export default function Chat() {
     );
 
     setPropostaPagamentoSelecionada(null);
-    setTimeout(() => scrollToBottom("smooth"), 40);
   };
 
   const handleCloseChat = async () => {
@@ -1246,6 +1350,77 @@ export default function Chat() {
         )
       );
     });
+
+  if (isUserSuspended) {
+    return (
+      <>
+        <title>Acesso Limitado ao Chat - Life Topografia</title>
+        <meta
+          name="description"
+          content="Seu acesso ao chat da Life Topografia está temporariamente limitado."
+        />
+        <div className="chat-page chat-page--limited">
+          <main className="chat-main chat-main--limited">
+            <section
+              className="chat-limited-access-card"
+              role="alert"
+              aria-labelledby="chat-limited-access-title"
+            >
+              <div className="chat-limited-access-icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="32"
+                  height="32"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+              </div>
+              <span className="chat-limited-access-badge">ACESSO LIMITADO</span>
+              <h1
+                id="chat-limited-access-title"
+                className="chat-limited-access-title"
+              >
+                Acesso ao chat indisponível
+              </h1>
+              <div
+                className="title-divider chat-limited-access-divider"
+                aria-hidden="true"
+              >
+                <span className="line" />
+                <span className="rhombus" />
+                <span className="line" />
+              </div>
+              <p className="chat-limited-access-message">
+                Seu acesso a este chat foi limitado. Por favor, consulte a
+                empresa a qual você faz parte ou o administrador para mais
+                informações.
+              </p>
+              <div className="chat-limited-access-actions">
+                <Link
+                  to="/perfil"
+                  className="chat-limited-btn chat-limited-btn--primary"
+                >
+                  Ir para meu perfil
+                </Link>
+                <Link
+                  to="/"
+                  className="chat-limited-btn chat-limited-btn--secondary"
+                >
+                  Voltar ao início
+                </Link>
+              </div>
+            </section>
+          </main>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
