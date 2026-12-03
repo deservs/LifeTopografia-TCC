@@ -596,32 +596,45 @@ export default function EnviarArquivos() {
       />
       <div
         style={{
+          width: "100%",
           maxWidth: "1350px",
           margin: "0 auto",
-          padding: "24px 16px",
+          padding: "clamp(14px, 3vw, 24px) clamp(12px, 2.5vw, 16px)",
           fontFamily: '"Poppins", sans-serif',
           color: "#1f2937",
+          minWidth: 0,
+          boxSizing: "border-box",
+          overflowX: "clip",
         }}
       >
         {/* Cabeçalho */}
         <header
           style={{
-            marginBottom: "24px",
+            marginBottom: "clamp(16px, 3vw, 24px)",
             borderBottom: "1px solid #e5e7eb",
-            paddingBottom: "16px",
+            paddingBottom: "clamp(12px, 2vw, 16px)",
           }}
         >
           <h1
             style={{
-              fontSize: "26px",
+              fontSize: "clamp(1.25rem, 4vw, 1.625rem)",
               fontWeight: "700",
               color: "#111827",
               margin: "0 0 6px 0",
+              lineHeight: 1.25,
+              overflowWrap: "break-word",
             }}
           >
             Leitura de Matrículas e Geração de DXF
           </h1>
-          <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
+          <p
+            style={{
+              margin: 0,
+              color: "#6b7280",
+              fontSize: "clamp(0.875rem, 2.2vw, 0.9375rem)",
+              lineHeight: 1.5,
+            }}
+          >
             Visualização integrada do documento PDF, seleção manual de
             intervalos de páginas e extração isolada de múltiplos terrenos.
           </p>
@@ -636,7 +649,7 @@ export default function EnviarArquivos() {
               style={{
                 border: "2px dashed #93c5fd",
                 borderRadius: "12px",
-                padding: "48px 20px",
+                padding: "clamp(28px, 6vw, 48px) clamp(14px, 3vw, 20px)",
                 textAlign: "center",
                 backgroundColor: "#eff6ff",
                 marginBottom: "24px",
@@ -645,15 +658,24 @@ export default function EnviarArquivos() {
               <div style={{ fontSize: "42px", marginBottom: "12px" }}>⏳</div>
               <h3
                 style={{
-                  fontSize: "18px",
+                  fontSize: "clamp(1rem, 3vw, 1.125rem)",
                   fontWeight: "600",
                   margin: "0 0 6px 0",
                   color: "#1e40af",
+                  lineHeight: 1.35,
+                  overflowWrap: "break-word",
                 }}
               >
                 Carregando matrícula do atendimento...
               </h3>
-              <p style={{ fontSize: "14px", color: "#475569", margin: 0 }}>
+              <p
+                style={{
+                  fontSize: "clamp(0.8125rem, 2vw, 0.875rem)",
+                  color: "#475569",
+                  margin: 0,
+                  lineHeight: 1.5,
+                }}
+              >
                 Baixando e preparando o PDF para leitura e seleção de páginas.
               </p>
             </div>
@@ -667,10 +689,11 @@ export default function EnviarArquivos() {
                     border: "1px solid #fecaca",
                     color: "#b91c1c",
                     borderRadius: "8px",
-                    padding: "12px 16px",
+                    padding: "12px 14px",
                     marginBottom: "16px",
                     fontSize: "14px",
                     fontWeight: "500",
+                    overflowWrap: "anywhere",
                   }}
                 >
                   {erroCargaChat}
@@ -686,7 +709,7 @@ export default function EnviarArquivos() {
                 style={{
                   border: `2px dashed ${isDragging ? "#3b82f6" : "#cbd5e1"}`,
                   borderRadius: "12px",
-                  padding: "48px 20px",
+                  padding: "clamp(28px, 6vw, 48px) clamp(14px, 3vw, 20px)",
                   textAlign: "center",
                   backgroundColor: isDragging ? "#f0f9ff" : "#f8fafc",
                   transition: "all 0.2s ease",
@@ -707,15 +730,24 @@ export default function EnviarArquivos() {
                 >
                   <h3
                     style={{
-                      fontSize: "18px",
+                      fontSize: "clamp(1rem, 3vw, 1.125rem)",
                       fontWeight: "600",
                       margin: "0 0 6px 0",
                       color: "#374151",
+                      lineHeight: 1.35,
+                      overflowWrap: "break-word",
                     }}
                   >
                     Clique ou arraste a Matrícula Imobiliária em PDF aqui
                   </h3>
-                  <p style={{ fontSize: "14px", color: "#6b7280", margin: 0 }}>
+                  <p
+                    style={{
+                      fontSize: "clamp(0.8125rem, 2vw, 0.875rem)",
+                      color: "#6b7280",
+                      margin: 0,
+                      lineHeight: 1.5,
+                    }}
+                  >
                     O PDF será exibido na tela para você consultar as páginas e
                     indicar os memoriais.
                   </p>
@@ -731,9 +763,11 @@ export default function EnviarArquivos() {
               background: "#ffffff",
               border: "1px solid #e5e7eb",
               borderRadius: "12px",
-              padding: "20px",
+              padding: "clamp(14px, 3vw, 20px)",
               marginBottom: "28px",
               boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+              minWidth: 0,
+              maxWidth: "100%",
             }}
           >
             {/* Barra de Informações do Arquivo */}
@@ -749,7 +783,7 @@ export default function EnviarArquivos() {
                 marginBottom: "20px",
               }}
             >
-              <div>
+              <div style={{ minWidth: 0, flex: "1 1 200px" }}>
                 <span
                   style={{
                     fontSize: "11px",
@@ -763,17 +797,25 @@ export default function EnviarArquivos() {
                 </span>
                 <h2
                   style={{
-                    fontSize: "17px",
+                    fontSize: "clamp(0.95rem, 2.5vw, 1.0625rem)",
                     fontWeight: "700",
                     margin: "2px 0 0 0",
                     color: "#111827",
+                    overflowWrap: "anywhere",
+                    wordBreak: "break-word",
+                    lineHeight: 1.3,
                   }}
                 >
                   {arquivoNome}
                 </h2>
               </div>
               <div
-                style={{ display: "flex", gap: "12px", alignItems: "center" }}
+                style={{
+                  display: "flex",
+                  gap: "8px 12px",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                }}
               >
                 <span
                   style={{
@@ -781,8 +823,9 @@ export default function EnviarArquivos() {
                     color: "#1d4ed8",
                     padding: "6px 12px",
                     borderRadius: "6px",
-                    fontSize: "14px",
+                    fontSize: "clamp(12px, 2vw, 14px)",
                     fontWeight: "700",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   Total: {totalPaginas} página{totalPaginas !== 1 ? "s" : ""}
@@ -798,8 +841,8 @@ export default function EnviarArquivos() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
-                gap: "24px",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 380px), 1fr))",
+                gap: "clamp(16px, 2.5vw, 24px)",
                 alignItems: "start",
               }}
             >
@@ -809,7 +852,8 @@ export default function EnviarArquivos() {
                   background: "#f8fafc",
                   borderRadius: "8px",
                   border: "1px solid #e2e8f0",
-                  padding: "14px",
+                  padding: "clamp(10px, 2vw, 14px)",
+                  minWidth: 0,
                 }}
               >
                 <div
@@ -817,6 +861,8 @@ export default function EnviarArquivos() {
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "4px 10px",
                     marginBottom: "10px",
                   }}
                 >
@@ -839,8 +885,10 @@ export default function EnviarArquivos() {
                     src={pdfBlobUrl}
                     title="Consulta do PDF"
                     style={{
+                      display: "block",
                       width: "100%",
-                      height: "580px",
+                      maxWidth: "100%",
+                      height: "clamp(300px, 55vh, 580px)",
                       border: "1px solid #cbd5e1",
                       borderRadius: "6px",
                       background: "#ffffff",
@@ -849,11 +897,13 @@ export default function EnviarArquivos() {
                 ) : (
                   <div
                     style={{
-                      height: "400px",
+                      height: "clamp(240px, 40vh, 400px)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
                       color: "#94a3b8",
+                      textAlign: "center",
+                      padding: "16px",
                     }}
                   >
                     Carregando visualizador do PDF...
@@ -866,16 +916,18 @@ export default function EnviarArquivos() {
                 style={{
                   display: "flex",
                   flexDirection: "column",
-                  gap: "20px",
+                  gap: "clamp(14px, 2vw, 20px)",
+                  minWidth: 0,
                 }}
               >
                 {/* Bloco 1: Intervalos de Páginas Obrigatórios */}
                 <div
                   style={{
                     background: "#f9fafb",
-                    padding: "18px",
+                    padding: "clamp(12px, 2.5vw, 18px)",
                     borderRadius: "8px",
                     border: "1px solid #e5e7eb",
+                    minWidth: 0,
                   }}
                 >
                   <h3
@@ -893,6 +945,7 @@ export default function EnviarArquivos() {
                       fontSize: "13px",
                       color: "#4b5563",
                       margin: "0 0 14px 0",
+                      lineHeight: 1.45,
                     }}
                   >
                     Informe onde estão as descrições dos terrenos. Apenas as
@@ -912,9 +965,10 @@ export default function EnviarArquivos() {
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          gap: "10px",
+                          flexWrap: "wrap",
+                          gap: "8px 10px",
                           background: "#ffffff",
-                          padding: "10px 14px",
+                          padding: "10px 12px",
                           borderRadius: "6px",
                           border: "1px solid #e2e8f0",
                         }}
@@ -944,7 +998,8 @@ export default function EnviarArquivos() {
                             )
                           }
                           style={{
-                            width: "65px",
+                            width: "64px",
+                            minHeight: "36px",
                             padding: "6px 8px",
                             borderRadius: "4px",
                             border: "1px solid #d1d5db",
@@ -969,7 +1024,8 @@ export default function EnviarArquivos() {
                             )
                           }
                           style={{
-                            width: "65px",
+                            width: "64px",
+                            minHeight: "36px",
                             padding: "6px 8px",
                             borderRadius: "4px",
                             border: "1px solid #d1d5db",
@@ -987,11 +1043,13 @@ export default function EnviarArquivos() {
                               border: "1px solid #fca5a5",
                               color: "#b91c1c",
                               borderRadius: "4px",
-                              padding: "4px 8px",
+                              padding: "4px 10px",
+                              minHeight: "34px",
                               cursor: "pointer",
                               fontSize: "13px",
                               fontWeight: "600",
                               marginLeft: "auto",
+                              whiteSpace: "nowrap",
                             }}
                             title="Remover este intervalo"
                           >
@@ -1006,15 +1064,19 @@ export default function EnviarArquivos() {
                       onClick={adicionarIntervalo}
                       style={{
                         alignSelf: "flex-start",
+                        maxWidth: "100%",
                         background: "#ffffff",
                         border: "1px dashed #2563eb",
                         borderRadius: "6px",
-                        padding: "6px 14px",
+                        padding: "8px 14px",
+                        minHeight: "36px",
                         fontSize: "13px",
                         fontWeight: "600",
                         color: "#2563eb",
                         cursor: "pointer",
                         marginTop: "4px",
+                        whiteSpace: "normal",
+                        textAlign: "left",
                       }}
                     >
                       + Adicionar outro intervalo de páginas
@@ -1026,9 +1088,10 @@ export default function EnviarArquivos() {
                 <div
                   style={{
                     background: "#f9fafb",
-                    padding: "18px",
+                    padding: "clamp(12px, 2.5vw, 18px)",
                     borderRadius: "8px",
                     border: "1px solid #e5e7eb",
+                    minWidth: 0,
                   }}
                 >
                   <h3
@@ -1046,6 +1109,7 @@ export default function EnviarArquivos() {
                       fontSize: "13px",
                       color: "#4b5563",
                       margin: "0 0 12px 0",
+                      lineHeight: 1.45,
                     }}
                   >
                     Indique a quantidade esperada para segmentar com precisão as
@@ -1062,7 +1126,7 @@ export default function EnviarArquivos() {
                     <label
                       style={{
                         display: "flex",
-                        alignItems: "center",
+                        alignItems: "flex-start",
                         gap: "10px",
                         fontSize: "14px",
                         cursor: "pointer",
@@ -1078,8 +1142,9 @@ export default function EnviarArquivos() {
                         name="modoTerrenos"
                         checked={modoTerrenos === "um"}
                         onChange={() => setModoTerrenos("um")}
+                        style={{ flexShrink: 0, marginTop: "3px" }}
                       />
-                      <div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <span style={{ fontWeight: "700" }}>
                           Um terreno (1)
                         </span>
@@ -1088,6 +1153,7 @@ export default function EnviarArquivos() {
                             margin: "2px 0 0 0",
                             fontSize: "12px",
                             color: "#6b7280",
+                            lineHeight: 1.4,
                           }}
                         >
                           O documento descreve uma única gleba, lote ou imóvel.
@@ -1112,7 +1178,7 @@ export default function EnviarArquivos() {
                       <div
                         style={{
                           display: "flex",
-                          alignItems: "center",
+                          alignItems: "flex-start",
                           gap: "10px",
                         }}
                       >
@@ -1121,8 +1187,9 @@ export default function EnviarArquivos() {
                           name="modoTerrenos"
                           checked={modoTerrenos === "multiplos"}
                           onChange={() => setModoTerrenos("multiplos")}
+                          style={{ flexShrink: 0, marginTop: "3px" }}
                         />
-                        <div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
                           <span style={{ fontWeight: "700" }}>
                             Mais de um terreno
                           </span>
@@ -1131,6 +1198,7 @@ export default function EnviarArquivos() {
                               margin: "2px 0 0 0",
                               fontSize: "12px",
                               color: "#6b7280",
+                              lineHeight: 1.4,
                             }}
                           >
                             Segmentar individualmente descrições de
@@ -1142,10 +1210,11 @@ export default function EnviarArquivos() {
                       {modoTerrenos === "multiplos" && (
                         <div
                           style={{
-                            paddingLeft: "26px",
+                            paddingLeft: "clamp(0px, 4vw, 26px)",
                             paddingTop: "6px",
                             display: "flex",
                             alignItems: "center",
+                            flexWrap: "wrap",
                             gap: "8px",
                           }}
                         >
@@ -1170,6 +1239,7 @@ export default function EnviarArquivos() {
                             }
                             style={{
                               width: "70px",
+                              minHeight: "34px",
                               padding: "4px 8px",
                               borderRadius: "4px",
                               border: "1px solid #3b82f6",
@@ -1194,19 +1264,21 @@ export default function EnviarArquivos() {
                     <label
                       style={{
                         display: "flex",
-                        alignItems: "center",
+                        alignItems: "flex-start",
                         gap: "8px",
                         fontSize: "13px",
                         color: "#4b5563",
                         cursor: "pointer",
+                        lineHeight: 1.4,
                       }}
                     >
                       <input
                         type="checkbox"
                         checked={forcarOcrManual}
                         onChange={(e) => setForcarOcrManual(e.target.checked)}
+                        style={{ flexShrink: 0, marginTop: "3px" }}
                       />
-                      <span>
+                      <span style={{ minWidth: 0, flex: 1 }}>
                         Forçar reconhecimento visual via PaddleOCR (caso o texto
                         nativo esteja corrompido)
                       </span>
@@ -1224,10 +1296,12 @@ export default function EnviarArquivos() {
                       background: "#2563eb",
                       color: "#ffffff",
                       border: "none",
-                      padding: "12px 28px",
+                      padding: "12px clamp(14px, 3vw, 28px)",
+                      minHeight: "44px",
                       borderRadius: "8px",
-                      fontSize: "15px",
+                      fontSize: "clamp(14px, 2.5vw, 15px)",
                       fontWeight: "700",
+                      lineHeight: 1.3,
                       cursor:
                         ocrPipeline.status === "carregando"
                           ? "not-allowed"
@@ -1250,7 +1324,7 @@ export default function EnviarArquivos() {
             style={{
               background: "#eff6ff",
               border: "1px solid #bfdbfe",
-              padding: "16px 20px",
+              padding: "14px clamp(14px, 2.5vw, 20px)",
               borderRadius: "8px",
               marginBottom: "24px",
             }}
@@ -1260,13 +1334,14 @@ export default function EnviarArquivos() {
                 style={{
                   width: "20px",
                   height: "20px",
+                  flexShrink: 0,
                   border: "3px solid #3b82f6",
                   borderTopColor: "transparent",
                   borderRadius: "50%",
                   animation: "spin 1s linear infinite",
                 }}
               />
-              <div>
+              <div style={{ minWidth: 0, flex: 1, overflowWrap: "break-word" }}>
                 <p
                   style={{
                     margin: 0,
@@ -1296,10 +1371,11 @@ export default function EnviarArquivos() {
             style={{
               background: "#fef2f2",
               border: "1px solid #fecaca",
-              padding: "16px 20px",
+              padding: "14px clamp(14px, 2.5vw, 20px)",
               borderRadius: "8px",
               marginBottom: "24px",
               color: "#991b1b",
+              overflowWrap: "break-word",
             }}
           >
             <p style={{ margin: 0, fontWeight: "600" }}>
@@ -1317,6 +1393,8 @@ export default function EnviarArquivos() {
                 border: "1px solid #fca5a5",
                 color: "#991b1b",
                 padding: "6px 12px",
+                minHeight: "36px",
+                maxWidth: "100%",
                 borderRadius: "4px",
                 fontSize: "13px",
                 cursor: "pointer",
@@ -1338,16 +1416,17 @@ export default function EnviarArquivos() {
                   background: "#fffbeb",
                   border: "2px solid #f59e0b",
                   borderRadius: "10px",
-                  padding: "16px 20px",
+                  padding: "clamp(12px, 2.5vw, 16px) clamp(14px, 3vw, 20px)",
                   marginBottom: "20px",
                   color: "#92400e",
                   boxShadow: "0 2px 4px rgba(245,158,11,0.1)",
+                  overflowWrap: "break-word",
                 }}
               >
                 <div
                   style={{ display: "flex", alignItems: "center", gap: "10px" }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <h4
                       style={{
                         margin: 0,
@@ -1363,6 +1442,7 @@ export default function EnviarArquivos() {
                         margin: "4px 0 0 0",
                         fontSize: "14px",
                         color: "#92400e",
+                        lineHeight: 1.45,
                       }}
                     >
                       Foram identificados <strong>{terrenos.length}</strong>{" "}
@@ -1382,7 +1462,7 @@ export default function EnviarArquivos() {
                 background: "#ffffff",
                 border: "1px solid #e5e7eb",
                 borderRadius: "12px",
-                padding: "18px 20px",
+                padding: "clamp(14px, 2.5vw, 18px) clamp(14px, 3vw, 20px)",
                 marginBottom: "20px",
                 display: "flex",
                 justifyContent: "space-between",
@@ -1392,16 +1472,22 @@ export default function EnviarArquivos() {
                 boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
               }}
             >
-              <div>
+              <div style={{ minWidth: 0, flex: "1 1 260px" }}>
                 <div
-                  style={{ display: "flex", alignItems: "center", gap: "10px" }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "6px 10px",
+                  }}
                 >
                   <h2
                     style={{
-                      fontSize: "18px",
+                      fontSize: "clamp(1rem, 3vw, 1.125rem)",
                       fontWeight: "700",
                       margin: 0,
                       color: "#111827",
+                      lineHeight: 1.3,
                     }}
                   >
                     {terrenos.length > 1
@@ -1416,6 +1502,7 @@ export default function EnviarArquivos() {
                       borderRadius: "6px",
                       fontSize: "12px",
                       fontWeight: "600",
+                      whiteSpace: "nowrap",
                     }}
                   >
                     {ocrPipeline.metodoExtracao === "nativo"
@@ -1428,6 +1515,7 @@ export default function EnviarArquivos() {
                     margin: "4px 0 0 0",
                     fontSize: "13px",
                     color: "#6b7280",
+                    lineHeight: 1.4,
                   }}
                 >
                   Confira individualmente cada lote antes de baixar os arquivos
@@ -1435,7 +1523,14 @@ export default function EnviarArquivos() {
                 </p>
               </div>
 
-              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              <div
+                style={{
+                  display: "flex",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                  maxWidth: "100%",
+                }}
+              >
                 <button
                   type="button"
                   onClick={() =>
@@ -1445,10 +1540,15 @@ export default function EnviarArquivos() {
                     background: "#f3f4f6",
                     color: "#374151",
                     border: "1px solid #d1d5db",
-                    padding: "8px 14px",
+                    padding: "8px 12px",
+                    minHeight: "38px",
+                    maxWidth: "100%",
                     borderRadius: "6px",
                     fontSize: "13px",
                     fontWeight: "600",
+                    lineHeight: 1.3,
+                    whiteSpace: "normal",
+                    textAlign: "center",
                     cursor: "pointer",
                   }}
                 >
@@ -1464,10 +1564,15 @@ export default function EnviarArquivos() {
                     background: "#f9fafb",
                     color: "#4b5563",
                     border: "1px solid #d1d5db",
-                    padding: "8px 14px",
+                    padding: "8px 12px",
+                    minHeight: "38px",
+                    maxWidth: "100%",
                     borderRadius: "6px",
                     fontSize: "13px",
                     fontWeight: "600",
+                    lineHeight: 1.3,
+                    whiteSpace: "normal",
+                    textAlign: "center",
                     cursor: "pointer",
                   }}
                 >
@@ -1483,10 +1588,15 @@ export default function EnviarArquivos() {
                       backgroundColor: "#1e40af",
                       color: "#ffffff",
                       border: "none",
-                      padding: "8px 16px",
+                      padding: "8px 14px",
+                      minHeight: "38px",
+                      maxWidth: "100%",
                       borderRadius: "6px",
                       fontWeight: "600",
                       fontSize: "13px",
+                      lineHeight: 1.3,
+                      whiteSpace: "normal",
+                      textAlign: "center",
                       cursor: gerandoPreviewDxf ? "not-allowed" : "pointer",
                       boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
                     }}
@@ -1506,7 +1616,7 @@ export default function EnviarArquivos() {
                   background: "#ffffff",
                   border: "1px solid #e5e7eb",
                   borderRadius: "10px",
-                  padding: "14px",
+                  padding: "clamp(10px, 2vw, 14px)",
                   marginBottom: "20px",
                 }}
               >
@@ -1515,6 +1625,8 @@ export default function EnviarArquivos() {
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "4px 10px",
                     marginBottom: "8px",
                   }}
                 >
@@ -1523,6 +1635,7 @@ export default function EnviarArquivos() {
                       fontSize: "13px",
                       fontWeight: "700",
                       color: "#374151",
+                      overflowWrap: "anywhere",
                     }}
                   >
                     📄 PDF Original ({arquivoNome} - {totalPaginas} páginas)
@@ -1536,8 +1649,9 @@ export default function EnviarArquivos() {
                   src={pdfBlobUrl}
                   title="Conferência do PDF Original"
                   style={{
+                    display: "block",
                     width: "100%",
-                    height: "420px",
+                    height: "clamp(260px, 45vh, 420px)",
                     border: "1px solid #d1d5db",
                     borderRadius: "6px",
                   }}
@@ -1553,9 +1667,10 @@ export default function EnviarArquivos() {
                   background: "#ffffff",
                   border: "2px solid #2563eb",
                   borderRadius: "12px",
-                  padding: "20px",
+                  padding: "clamp(12px, 3vw, 20px)",
                   marginBottom: "20px",
                   boxShadow: "0 4px 12px rgba(37, 99, 235, 0.12)",
+                  minWidth: 0,
                 }}
               >
                 <div
@@ -1568,7 +1683,7 @@ export default function EnviarArquivos() {
                     marginBottom: "14px",
                   }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <span
                       style={{
                         fontSize: "11px",
@@ -1583,9 +1698,10 @@ export default function EnviarArquivos() {
                     <h3
                       style={{
                         margin: "2px 0 0 0",
-                        fontSize: "17px",
+                        fontSize: "clamp(0.95rem, 2.8vw, 1.0625rem)",
                         fontWeight: 700,
                         color: "#111827",
+                        overflowWrap: "break-word",
                       }}
                     >
                       Pré-visualização do DXF — {pendingDxfPreview.label}
@@ -1599,7 +1715,7 @@ export default function EnviarArquivos() {
                 <DxfViewer
                   dxfContent={pendingDxfPreview.dxfContent}
                   fileName={pendingDxfPreview.fileName}
-                  height={440}
+                  height="clamp(260px, 50vh, 440px)"
                 />
 
                 {pendingDxfPreview.avisos.length > 0 && (
@@ -1612,6 +1728,7 @@ export default function EnviarArquivos() {
                       marginTop: "14px",
                       color: "#92400e",
                       fontSize: "13px",
+                      overflowWrap: "break-word",
                     }}
                   >
                     <strong>Avisos do memorial:</strong>
@@ -1641,13 +1758,20 @@ export default function EnviarArquivos() {
                       fontSize: "14px",
                       fontWeight: 700,
                       color: "#0f172a",
+                      flex: "1 1 220px",
+                      minWidth: 0,
                     }}
                   >
                     O desenho gerado confere com os dados da matrícula?
                   </p>
 
                   <div
-                    style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}
+                    style={{
+                      display: "flex",
+                      gap: "8px",
+                      flexWrap: "wrap",
+                      maxWidth: "100%",
+                    }}
                   >
                     <button
                       type="button"
@@ -1657,10 +1781,16 @@ export default function EnviarArquivos() {
                         background: "#fef2f2",
                         color: "#b91c1c",
                         border: "1px solid #fca5a5",
-                        padding: "9px 16px",
+                        padding: "9px 14px",
+                        minHeight: "40px",
+                        maxWidth: "100%",
+                        flex: "1 1 auto",
                         borderRadius: "8px",
                         fontSize: "13px",
                         fontWeight: 700,
+                        lineHeight: 1.3,
+                        whiteSpace: "normal",
+                        textAlign: "center",
                         cursor: enviandoDxfChat ? "not-allowed" : "pointer",
                       }}
                     >
@@ -1678,9 +1808,15 @@ export default function EnviarArquivos() {
                             color: "#334155",
                             border: "1px solid #cbd5e1",
                             padding: "9px 14px",
+                            minHeight: "40px",
+                            maxWidth: "100%",
+                            flex: "1 1 auto",
                             borderRadius: "8px",
                             fontSize: "13px",
                             fontWeight: 600,
+                            lineHeight: 1.3,
+                            whiteSpace: "normal",
+                            textAlign: "center",
                             cursor: enviandoDxfChat ? "not-allowed" : "pointer",
                           }}
                         >
@@ -1698,10 +1834,16 @@ export default function EnviarArquivos() {
                               : "#059669",
                             color: "#ffffff",
                             border: "none",
-                            padding: "9px 18px",
+                            padding: "9px 16px",
+                            minHeight: "40px",
+                            maxWidth: "100%",
+                            flex: "1 1 auto",
                             borderRadius: "8px",
                             fontSize: "14px",
                             fontWeight: 700,
+                            lineHeight: 1.3,
+                            whiteSpace: "normal",
+                            textAlign: "center",
                             cursor:
                               enviandoDxfChat || dxfEnviadoChat
                                 ? "not-allowed"
@@ -1723,10 +1865,16 @@ export default function EnviarArquivos() {
                           background: "#059669",
                           color: "#ffffff",
                           border: "none",
-                          padding: "9px 18px",
+                          padding: "9px 16px",
+                          minHeight: "40px",
+                          maxWidth: "100%",
+                          flex: "1 1 auto",
                           borderRadius: "8px",
                           fontSize: "14px",
                           fontWeight: 700,
+                          lineHeight: 1.3,
+                          whiteSpace: "normal",
+                          textAlign: "center",
                           cursor: "pointer",
                         }}
                       >
@@ -1748,6 +1896,7 @@ export default function EnviarArquivos() {
                       borderRadius: "8px",
                       fontSize: "13px",
                       fontWeight: 600,
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {erroEnvioDxf}
@@ -1771,7 +1920,15 @@ export default function EnviarArquivos() {
                       gap: "12px",
                     }}
                   >
-                    <span style={{ fontSize: "14px", fontWeight: 600 }}>
+                    <span
+                      style={{
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        minWidth: 0,
+                        flex: "1 1 220px",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
                       ✓ Arquivo <strong>{dxfEnviadoChat.fileName}</strong>{" "}
                       publicado com sucesso no atendimento!
                     </span>
@@ -1790,6 +1947,8 @@ export default function EnviarArquivos() {
                         color: "#ffffff",
                         border: "none",
                         padding: "9px 16px",
+                        minHeight: "40px",
+                        maxWidth: "100%",
                         borderRadius: "8px",
                         fontSize: "13px",
                         fontWeight: 700,
@@ -1814,8 +1973,9 @@ export default function EnviarArquivos() {
                     : "#fef2f2",
                   border: `1px solid ${resultadoDxf.sucesso ? (resultadoDxf.aproximado ? "#fde68a" : "#a7f3d0") : "#fecaca"}`,
                   borderRadius: "8px",
-                  padding: "14px 18px",
+                  padding: "12px 14px",
                   marginBottom: "20px",
+                  overflowWrap: "break-word",
                   color: resultadoDxf.sucesso
                     ? resultadoDxf.aproximado
                       ? "#92400e"
@@ -1826,12 +1986,12 @@ export default function EnviarArquivos() {
                 <div
                   style={{
                     display: "flex",
-                    alignItems: "center",
+                    alignItems: "flex-start",
                     gap: "8px",
                     fontWeight: "600",
                   }}
                 >
-                  <span>
+                  <span style={{ flexShrink: 0 }}>
                     {resultadoDxf.sucesso
                       ? resultadoDxf.aproximado
                         ? "⚠️"
@@ -1863,6 +2023,8 @@ export default function EnviarArquivos() {
                   display: "flex",
                   gap: "8px",
                   overflowX: "auto",
+                  maxWidth: "100%",
+                  WebkitOverflowScrolling: "touch",
                   paddingBottom: "8px",
                   marginBottom: "16px",
                   borderBottom: "2px solid #e5e7eb",
@@ -1885,8 +2047,8 @@ export default function EnviarArquivos() {
                         borderColor: ativo ? "#2563eb" : "#e5e7eb",
                         borderBottomColor: ativo ? "#ffffff" : "#e5e7eb",
                         borderRadius: "8px 8px 0 0",
-                        padding: "8px 16px",
-                        fontSize: "14px",
+                        padding: "8px 14px",
+                        fontSize: "clamp(13px, 2vw, 14px)",
                         fontWeight: ativo ? "700" : "500",
                         color: ativo ? "#1d4ed8" : "#4b5563",
                         cursor: "pointer",
@@ -1895,6 +2057,7 @@ export default function EnviarArquivos() {
                         gap: "6px",
                         marginBottom: "-2px",
                         whiteSpace: "nowrap",
+                        flexShrink: 0,
                       }}
                     >
                       <span>{t.titulo}</span>
@@ -1929,8 +2092,9 @@ export default function EnviarArquivos() {
                   background: "#ffffff",
                   border: "1px solid #e5e7eb",
                   borderRadius: "12px",
-                  padding: "20px",
+                  padding: "clamp(12px, 3vw, 20px)",
                   boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+                  minWidth: 0,
                 }}
               >
                 {/* Barra do Terreno Ativo */}
@@ -1946,20 +2110,22 @@ export default function EnviarArquivos() {
                     marginBottom: "20px",
                   }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: "10px",
+                        flexWrap: "wrap",
+                        gap: "6px 10px",
                       }}
                     >
                       <h3
                         style={{
-                          fontSize: "18px",
+                          fontSize: "clamp(1rem, 3vw, 1.125rem)",
                           fontWeight: "700",
                           margin: 0,
                           color: "#111827",
+                          overflowWrap: "break-word",
                         }}
                       >
                         {terrenoAtivo.titulo}
@@ -1990,7 +2156,7 @@ export default function EnviarArquivos() {
                     </div>
                   </div>
 
-                  <div>
+                  <div style={{ maxWidth: "100%" }}>
                     <button
                       type="button"
                       onClick={() => handleDownloadDxfIndividual(terrenoAtivo)}
@@ -2005,9 +2171,14 @@ export default function EnviarArquivos() {
                         color: "#ffffff",
                         border: "none",
                         padding: "8px 16px",
+                        minHeight: "40px",
+                        maxWidth: "100%",
                         borderRadius: "6px",
                         fontWeight: "600",
-                        fontSize: "14px",
+                        fontSize: "clamp(13px, 2.2vw, 14px)",
+                        lineHeight: 1.3,
+                        whiteSpace: "normal",
+                        textAlign: "center",
                         cursor:
                           validacaoAtiva.resumo.permiteGeracaoDXF &&
                           !gerandoPreviewDxf
@@ -2027,8 +2198,9 @@ export default function EnviarArquivos() {
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-                    gap: "12px",
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(min(100%, 130px), 1fr))",
+                    gap: "10px",
                     marginBottom: "20px",
                   }}
                 >
@@ -2038,6 +2210,7 @@ export default function EnviarArquivos() {
                       padding: "12px",
                       borderRadius: "8px",
                       border: "1px solid #e2e8f0",
+                      minWidth: 0,
                     }}
                   >
                     <span
@@ -2056,6 +2229,7 @@ export default function EnviarArquivos() {
                         fontWeight: "700",
                         margin: "4px 0 0 0",
                         color: "#0f172a",
+                        overflowWrap: "break-word",
                       }}
                     >
                       {terrenoAtivo.resultado.coordenadas.length}
@@ -2067,6 +2241,7 @@ export default function EnviarArquivos() {
                       padding: "12px",
                       borderRadius: "8px",
                       border: "1px solid #e2e8f0",
+                      minWidth: 0,
                     }}
                   >
                     <span
@@ -2085,6 +2260,7 @@ export default function EnviarArquivos() {
                         fontWeight: "700",
                         margin: "4px 0 0 0",
                         color: "#0f172a",
+                        overflowWrap: "break-word",
                       }}
                     >
                       {terrenoAtivo.resultado.segmentos.length}
@@ -2096,6 +2272,7 @@ export default function EnviarArquivos() {
                       padding: "12px",
                       borderRadius: "8px",
                       border: "1px solid #e2e8f0",
+                      minWidth: 0,
                     }}
                   >
                     <span
@@ -2114,6 +2291,7 @@ export default function EnviarArquivos() {
                         fontWeight: "700",
                         margin: "4px 0 0 0",
                         color: "#0f172a",
+                        overflowWrap: "break-word",
                       }}
                     >
                       {terrenoAtivo.resultado.medidas.length}
@@ -2125,6 +2303,7 @@ export default function EnviarArquivos() {
                       padding: "12px",
                       borderRadius: "8px",
                       border: "1px solid #e2e8f0",
+                      minWidth: 0,
                     }}
                   >
                     <span
@@ -2143,6 +2322,7 @@ export default function EnviarArquivos() {
                         fontWeight: "700",
                         margin: "6px 0 0 0",
                         color: "#0f172a",
+                        overflowWrap: "break-word",
                       }}
                     >
                       {terrenoAtivo.resultado.areaTotal
@@ -2156,7 +2336,10 @@ export default function EnviarArquivos() {
                 <div
                   style={{
                     display: "flex",
-                    gap: "8px",
+                    gap: "4px",
+                    overflowX: "auto",
+                    maxWidth: "100%",
+                    scrollbarWidth: "thin",
                     borderBottom: "1px solid #e5e7eb",
                     marginBottom: "16px",
                   }}
@@ -2165,14 +2348,16 @@ export default function EnviarArquivos() {
                     type="button"
                     onClick={() => setAbaAtivaDetalhe("dados")}
                     style={{
-                      padding: "8px 16px",
+                      padding: "10px 12px",
                       background: "none",
                       border: "none",
                       borderBottom: `2px solid ${abaAtivaDetalhe === "dados" ? "#2563eb" : "transparent"}`,
                       color:
                         abaAtivaDetalhe === "dados" ? "#2563eb" : "#6b7280",
                       fontWeight: "600",
-                      fontSize: "14px",
+                      fontSize: "clamp(13px, 2vw, 14px)",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
                       cursor: "pointer",
                     }}
                   >
@@ -2182,14 +2367,16 @@ export default function EnviarArquivos() {
                     type="button"
                     onClick={() => setAbaAtivaDetalhe("validacao")}
                     style={{
-                      padding: "8px 16px",
+                      padding: "10px 12px",
                       background: "none",
                       border: "none",
                       borderBottom: `2px solid ${abaAtivaDetalhe === "validacao" ? "#2563eb" : "transparent"}`,
                       color:
                         abaAtivaDetalhe === "validacao" ? "#2563eb" : "#6b7280",
                       fontWeight: "600",
-                      fontSize: "14px",
+                      fontSize: "clamp(13px, 2vw, 14px)",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
                       cursor: "pointer",
                     }}
                   >
@@ -2199,14 +2386,16 @@ export default function EnviarArquivos() {
                     type="button"
                     onClick={() => setAbaAtivaDetalhe("texto")}
                     style={{
-                      padding: "8px 16px",
+                      padding: "10px 12px",
                       background: "none",
                       border: "none",
                       borderBottom: `2px solid ${abaAtivaDetalhe === "texto" ? "#2563eb" : "transparent"}`,
                       color:
                         abaAtivaDetalhe === "texto" ? "#2563eb" : "#6b7280",
                       fontWeight: "600",
-                      fontSize: "14px",
+                      fontSize: "clamp(13px, 2vw, 14px)",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
                       cursor: "pointer",
                     }}
                   >
@@ -2229,10 +2418,17 @@ export default function EnviarArquivos() {
                           Coordenadas Identificadas (
                           {terrenoAtivo.resultado.coordenadas.length})
                         </h4>
-                        <div style={{ overflowX: "auto" }}>
+                        <div
+                          style={{
+                            overflowX: "auto",
+                            maxWidth: "100%",
+                            WebkitOverflowScrolling: "touch",
+                          }}
+                        >
                           <table
                             style={{
                               width: "100%",
+                              minWidth: "300px",
                               borderCollapse: "collapse",
                               fontSize: "13px",
                             }}
@@ -2275,6 +2471,7 @@ export default function EnviarArquivos() {
                                       style={{
                                         padding: "8px 12px",
                                         fontFamily: '"Poppins", sans-serif',
+                                        whiteSpace: "nowrap",
                                       }}
                                     >
                                       {c.norte.toFixed(4)}
@@ -2283,6 +2480,7 @@ export default function EnviarArquivos() {
                                       style={{
                                         padding: "8px 12px",
                                         fontFamily: '"Poppins", sans-serif',
+                                        whiteSpace: "nowrap",
                                       }}
                                     >
                                       {c.este.toFixed(4)}
@@ -2308,10 +2506,17 @@ export default function EnviarArquivos() {
                           Segmentos do Perímetro (
                           {terrenoAtivo.resultado.segmentos.length})
                         </h4>
-                        <div style={{ overflowX: "auto" }}>
+                        <div
+                          style={{
+                            overflowX: "auto",
+                            maxWidth: "100%",
+                            WebkitOverflowScrolling: "touch",
+                          }}
+                        >
                           <table
                             style={{
                               width: "100%",
+                              minWidth: "480px",
                               borderCollapse: "collapse",
                               fontSize: "13px",
                             }}
@@ -2381,6 +2586,7 @@ export default function EnviarArquivos() {
                                     style={{
                                       padding: "8px 12px",
                                       fontFamily: '"Poppins", sans-serif',
+                                      whiteSpace: "nowrap",
                                     }}
                                   >
                                     {s.distancia !== undefined
@@ -2393,6 +2599,7 @@ export default function EnviarArquivos() {
                                     style={{
                                       padding: "8px 12px",
                                       fontSize: "12px",
+                                      whiteSpace: "nowrap",
                                     }}
                                   >
                                     {s.azimute
@@ -2425,7 +2632,7 @@ export default function EnviarArquivos() {
                           style={{
                             display: "grid",
                             gridTemplateColumns:
-                              "repeat(auto-fit, minmax(200px, 1fr))",
+                              "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
                             gap: "10px",
                           }}
                         >
@@ -2437,6 +2644,8 @@ export default function EnviarArquivos() {
                                 padding: "10px 14px",
                                 borderRadius: "6px",
                                 border: "1px solid #e2e8f0",
+                                minWidth: 0,
+                                overflowWrap: "break-word",
                               }}
                             >
                               <span
@@ -2476,8 +2685,9 @@ export default function EnviarArquivos() {
                           : "#fef2f2",
                         border: `1px solid ${validacaoAtiva.resumo.permiteGeracaoDXF ? "#bbf7d0" : "#fecaca"}`,
                         borderRadius: "8px",
-                        padding: "14px 18px",
+                        padding: "12px 14px",
                         marginBottom: "16px",
+                        overflowWrap: "break-word",
                       }}
                     >
                       <p
@@ -2531,6 +2741,7 @@ export default function EnviarArquivos() {
                                     ? "#92400e"
                                     : "#1e40af",
                               fontSize: "13px",
+                              overflowWrap: "break-word",
                             }}
                           >
                             <span
@@ -2579,11 +2790,14 @@ export default function EnviarArquivos() {
                       }
                       style={{
                         width: "100%",
+                        maxWidth: "100%",
+                        minHeight: "180px",
                         padding: "10px",
                         borderRadius: "6px",
                         border: "1px solid #d1d5db",
                         fontFamily: '"Poppins", sans-serif',
                         fontSize: "13px",
+                        lineHeight: 1.5,
                         resize: "vertical",
                         boxSizing: "border-box",
                       }}
@@ -2607,7 +2821,9 @@ export default function EnviarArquivos() {
                           background: "#2563eb",
                           color: "#ffffff",
                           border: "none",
-                          padding: "6px 14px",
+                          padding: "8px 14px",
+                          minHeight: "38px",
+                          maxWidth: "100%",
                           borderRadius: "6px",
                           fontSize: "13px",
                           fontWeight: "600",
