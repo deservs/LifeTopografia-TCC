@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "@/Shared/database/banco.js";
+import { supabaseAdmin } from "../../Shared/database/banco.js";
 
 type AdminCheck = { ok: true } | { ok: false; message: string; title: string; code: number };
 

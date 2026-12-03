@@ -61,6 +61,12 @@ interface SelectedProposalForPayment {
   amountReais: number;
 }
 
+interface RenegotiationTarget {
+  mensagemId: string;
+  serviceTitle: string;
+  amountCents: number;
+}
+
 interface AdminClientChatSummary {
   id: string;
   ticketCode: string;
@@ -264,6 +270,13 @@ export default function Chat() {
   const [ratingComment, setRatingComment] = useState("");
   const [propostaPagamentoSelecionada, setPropostaPagamentoSelecionada] =
     useState<SelectedProposalForPayment | null>(null);
+
+  const [renegotiationTarget, setRenegotiationTarget] =
+    useState<RenegotiationTarget | null>(null);
+  const [renegotiationReason, setRenegotiationReason] = useState("");
+  const [renegotiationError, setRenegotiationError] = useState("");
+  const [submittingRenegotiation, setSubmittingRenegotiation] = useState(false);
+  const renegotiationTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Busca e filtro na lista de clientes (visão staff)
   const [searchTerm, setSearchTerm] = useState("");
@@ -596,6 +609,9 @@ export default function Chat() {
     setRating(0);
     setRatingComment("");
     setShowRatingModal(false);
+    setRenegotiationTarget(null);
+    setRenegotiationReason("");
+    setRenegotiationError("");
     setApiError(null);
     pendingScrollBehaviorRef.current = "instant";
     setIsScrolledUp(false);
@@ -610,12 +626,23 @@ export default function Chat() {
         setShowQuickActions(false);
         if (!submittingBudget) setShowBudgetModal(false);
         if (!submittingRating) setShowRatingModal(false);
+        if (!submittingRenegotiation) {
+          setRenegotiationTarget(null);
+          setRenegotiationReason("");
+          setRenegotiationError("");
+        }
         setDxfPreviewModal(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [submittingBudget, submittingRating]);
+  }, [submittingBudget, submittingRating, submittingRenegotiation]);
+
+  useEffect(() => {
+    if (renegotiationTarget) {
+      renegotiationTextareaRef.current?.focus();
+    }
+  }, [renegotiationTarget]);
 
   // Habilita rolagem interna no textarea apenas quando o texto ultrapassa max-height
   useEffect(() => {
@@ -1136,6 +1163,131 @@ export default function Chat() {
           : "Erro ao responder à proposta de orçamento.",
       );
     } finally {
+      setRespondingProposalId(null);
+    }
+  };
+
+  const handleOpenRenegotiationModal = (
+    mensagemId: string,
+    payload: BudgetPayload,
+  ) => {
+    if (
+      isAccountInactive ||
+      isStaff ||
+      !activeConversaId ||
+      activeChatIsClosed ||
+      Boolean(respondingProposalId) ||
+      submittingRenegotiation
+    ) {
+      return;
+    }
+
+    setApiError(null);
+    setRenegotiationError("");
+    setRenegotiationReason("");
+    setRenegotiationTarget({
+      mensagemId,
+      serviceTitle: payload.serviceTitle,
+      amountCents: payload.amountCents,
+    });
+  };
+
+  const closeRenegotiationModal = () => {
+    if (submittingRenegotiation) return;
+    setRenegotiationTarget(null);
+    setRenegotiationReason("");
+    setRenegotiationError("");
+  };
+
+  const handleConfirmRenegotiation = async (e: FormEvent) => {
+    e.preventDefault();
+
+    const trimmedReason = renegotiationReason.trim();
+    if (!trimmedReason) {
+      setRenegotiationError(
+        "Informe o motivo ou as condições para renegociação antes de enviar.",
+      );
+      renegotiationTextareaRef.current?.focus();
+      return;
+    }
+
+    if (
+      !renegotiationTarget ||
+      isAccountInactive ||
+      isStaff ||
+      !activeConversaId ||
+      activeChatIsClosed ||
+      submittingRenegotiation ||
+      respondingProposalId
+    ) {
+      return;
+    }
+
+    const currentTarget = renegotiationTarget;
+    const formattedReason = `Motivo da renegociação (${currentTarget.serviceTitle} — ${formatCentsToBRL(currentTarget.amountCents)}):\n${trimmedReason}`;
+
+    setSubmittingRenegotiation(true);
+    setRespondingProposalId(currentTarget.mensagemId);
+    setRenegotiationError("");
+    setApiError(null);
+
+    try {
+      const { proposal, confirmationMessage } =
+        await respondBudgetProposalApi(currentTarget.mensagemId, "REJEITADA");
+
+      pendingScrollBehaviorRef.current = "smooth";
+      isScrolledUpRef.current = false;
+      setMessages((prev) =>
+        mergeUniqueMessages(
+          prev.map((m) => (m.id === proposal.id ? proposal : m)),
+          [confirmationMessage],
+        ),
+      );
+      setActiveConversaDetail((prev) =>
+        prev ? { ...prev, status_projeto: "ORCAMENTO" } : prev,
+      );
+      setConversas((prev) =>
+        prev.map((c) =>
+          c.id === activeConversaId
+            ? { ...c, status_projeto: "ORCAMENTO" }
+            : c,
+        ),
+      );
+
+      try {
+        const reasonMessage = await sendTextMessageApi(
+          activeConversaId,
+          formattedReason,
+        );
+        pendingScrollBehaviorRef.current = "smooth";
+        isScrolledUpRef.current = false;
+        if (reasonMessage) {
+          setMessages((prev) => mergeUniqueMessages(prev, [reasonMessage]));
+        } else {
+          await loadMessages(activeConversaId, { silent: true });
+        }
+        setRenegotiationTarget(null);
+        setRenegotiationReason("");
+        setRenegotiationError("");
+      } catch (sendErr) {
+        setRenegotiationTarget(null);
+        setRenegotiationReason("");
+        setRenegotiationError("");
+        setInputText(formattedReason);
+        setApiError(
+          sendErr instanceof Error
+            ? `A proposta foi marcada para revisão, mas não foi possível enviar o motivo automaticamente (${sendErr.message}). O texto foi mantido no campo de mensagem para reenvio.`
+            : "A proposta foi marcada para revisão, mas não foi possível enviar o motivo automaticamente. O texto foi mantido no campo de mensagem para reenvio.",
+        );
+      }
+    } catch (err) {
+      setRenegotiationError(
+        err instanceof Error
+          ? err.message
+          : "Erro ao enviar solicitação de renegociação.",
+      );
+    } finally {
+      setSubmittingRenegotiation(false);
       setRespondingProposalId(null);
     }
   };
@@ -2190,18 +2342,19 @@ export default function Chat() {
                                           type="button"
                                           className="btn-reject-budget"
                                           onClick={() =>
-                                            void handleClientBudgetDecision(
+                                            handleOpenRenegotiationModal(
                                               msg.id,
-                                              "REJEITADA",
+                                              budgetPayload,
                                             )
                                           }
                                           disabled={
                                             isAccountInactive ||
                                             activeChatIsClosed ||
-                                            respondingProposalId === msg.id
+                                            respondingProposalId === msg.id ||
+                                            submittingRenegotiation
                                           }
                                         >
-                                          Recusar
+                                          Renegociar
                                         </button>
                                       </div>
                                     )}
@@ -2771,6 +2924,130 @@ export default function Chat() {
                     </button>
                   </footer>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {renegotiationTarget && !isStaff && (
+            <div
+              className="budget-modal-backdrop"
+              onClick={closeRenegotiationModal}
+            >
+              <div
+                className="budget-modal-content"
+                onClick={(e) => e.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="renegotiation-modal-title"
+                aria-describedby="renegotiation-modal-desc"
+              >
+                <header className="budget-modal-header">
+                  <span className="MercadoPago-badge-pill">
+                    Renegociação de Orçamento
+                  </span>
+                  <h3 id="renegotiation-modal-title">Solicitar renegociação</h3>
+                  <button
+                    type="button"
+                    className="btn-close-modal"
+                    onClick={closeRenegotiationModal}
+                    disabled={submittingRenegotiation}
+                    aria-label="Fechar modal de renegociação"
+                  >
+                    ✕
+                  </button>
+                </header>
+
+                <p
+                  id="renegotiation-modal-desc"
+                  className="modal-field-hint"
+                  style={{ marginBottom: "14px" }}
+                >
+                  Proposta:{" "}
+                  <strong>{renegotiationTarget.serviceTitle}</strong> (
+                  {formatCentsToBRL(renegotiationTarget.amountCents)})
+                </p>
+
+                <form
+                  onSubmit={(e) => void handleConfirmRenegotiation(e)}
+                  className="budget-modal-form"
+                  noValidate
+                >
+                  <div className="modal-field-group">
+                    <label htmlFor="renegotiation-reason">
+                      Motivo da renegociação:
+                    </label>
+                    <textarea
+                      id="renegotiation-reason"
+                      ref={renegotiationTextareaRef}
+                      rows={4}
+                      maxLength={3500}
+                      placeholder="Descreva o motivo ou as condições para renegociação..."
+                      value={renegotiationReason}
+                      disabled={submittingRenegotiation}
+                      aria-required="true"
+                      aria-invalid={Boolean(renegotiationError)}
+                      aria-describedby="renegotiation-reason-feedback"
+                      style={
+                        renegotiationError
+                          ? { borderColor: "#dc2626" }
+                          : undefined
+                      }
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setRenegotiationReason(nextVal);
+                        if (renegotiationError && nextVal.trim()) {
+                          setRenegotiationError("");
+                        }
+                      }}
+                    />
+                    {renegotiationError ? (
+                      <p
+                        id="renegotiation-reason-feedback"
+                        className="modal-field-error"
+                        role="alert"
+                      >
+                        {renegotiationError}
+                      </p>
+                    ) : (
+                      <p
+                        id="renegotiation-reason-feedback"
+                        className="modal-field-hint"
+                      >
+                        Explique os ajustes desejados (valor, prazo ou escopo)
+                        para a equipe revisar a proposta.
+                      </p>
+                    )}
+                  </div>
+
+                  <footer className="budget-modal-footer">
+                    <button
+                      type="button"
+                      className="btn-modal-cancel"
+                      onClick={closeRenegotiationModal}
+                      disabled={submittingRenegotiation}
+                      style={
+                        submittingRenegotiation
+                          ? { opacity: 0.5, cursor: "not-allowed" }
+                          : undefined
+                      }
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-modal-submit"
+                      disabled={
+                        submittingRenegotiation ||
+                        isAccountInactive ||
+                        activeChatIsClosed
+                      }
+                    >
+                      {submittingRenegotiation
+                        ? "Enviando…"
+                        : "Enviar renegociação"}
+                    </button>
+                  </footer>
+                </form>
               </div>
             </div>
           )}
