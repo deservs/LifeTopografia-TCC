@@ -3,7 +3,7 @@
 [auth]
 additional_redirect_urls = ["https://lifetopografia.vercel.app/*", "https://lifetopografia-copelas-projects.vercel.app/", "https://lifetopografia-copelas-projects.vercel.app/**", "https://lifetopografia-*-copelas-projects.vercel.app", "https://lifetopografia-*-copelas-projects.vercel.app/**"]
 password_requirements = "lower_upper_letters_digits_symbols"
-site_url = "https://lifetopografia.vercel.app/"
+site_url = "https://lifetopografia-copelas-projects.vercel.app/"
 
 [auth.captcha]
 enabled = true
