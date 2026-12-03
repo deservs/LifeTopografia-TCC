@@ -76,6 +76,10 @@ import {
   verificarCooldownOTP,
 } from "./modules/auth/gerar_hash.js";
 import { Resend } from "resend";
+import {
+  isEnterpriseUser,
+  thisAdminUser,
+} from "./modules/auth/getEnterpryse.js";
 
 export const app = fastify().withTypeProvider<ZodTypeProvider>();
 
@@ -542,6 +546,27 @@ app.patch(
       });
     }
 
+    const empresa = await isEnterpriseUser(request.user.id);
+
+    if (!empresa) {
+      return reply.code(403).send({
+        ok: false,
+        code: "FORBIDDEN",
+        message:
+          "Apenas usuários do tipo EMPRESA podem atualizar o status de membros.",
+      });
+    }
+
+    const admin = await thisAdminUser(parsedParams.data.id);
+
+    if (!admin.ok) {
+      return reply.code(admin.code).send({
+        ok: false,
+        title: admin.title,
+        message: admin.message,
+      });
+    }
+
     const userEmail = request.user.email;
     if (!userEmail) {
       return reply.code(400).send({
@@ -550,7 +575,6 @@ app.patch(
         message: "Email do usuário não encontrado.",
       });
     }
-
     try {
       const passwordStatus = await CheckPassword(
         request.user.id,
@@ -1422,9 +1446,7 @@ app.post(
           ...(parsedParams.success
             ? {}
             : parsedParams.error.flatten().fieldErrors),
-          ...(parsedBody.success
-            ? {}
-            : parsedBody.error.flatten().fieldErrors),
+          ...(parsedBody.success ? {} : parsedBody.error.flatten().fieldErrors),
         },
       });
     }
@@ -1886,7 +1908,8 @@ const servicoImageUrlSchema = z
   .refine(
     (val) => {
       if (val.length === 0) return true;
-      if (/^users\/[^/]+\/service-image-\d+\.(jpg|png|webp)$/.test(val)) return true;
+      if (/^users\/[^/]+\/service-image-\d+\.(jpg|png|webp)$/.test(val))
+        return true;
       try {
         const parsed = new URL(val);
         return parsed.protocol === "https:" || parsed.protocol === "http:";
