@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../../lib/apiClient";
 import { getAvatarPublicUrl } from "../../utils/users/urlConversor";
@@ -15,12 +15,44 @@ interface FaqItem {
 
 interface ServicoFaqRow {
   id: number;
-  categoria: string;
+  categoria: string | null;
   titulo: string;
   descricao_curta: string;
   descricao_longa: string | null;
   imagem_url: string | null;
   created_at?: string;
+}
+
+const ITEMS_PER_PAGE = 7;
+
+type PaginationEntry = number | "ellipsis";
+
+function getPaginationEntries(
+  currentPage: number,
+  totalPages: number,
+): PaginationEntry[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+
+  const entries: PaginationEntry[] = [1];
+  const windowStart = Math.max(2, currentPage - 1);
+  const windowEnd = Math.min(totalPages - 1, currentPage + 1);
+
+  if (windowStart > 2) {
+    entries.push("ellipsis");
+  }
+
+  for (let page = windowStart; page <= windowEnd; page += 1) {
+    entries.push(page);
+  }
+
+  if (windowEnd < totalPages - 1) {
+    entries.push("ellipsis");
+  }
+
+  entries.push(totalPages);
+  return entries;
 }
 
 const FAQ_DATA: FaqItem[] = [
@@ -80,8 +112,10 @@ export default function FAQ() {
   const [faqItems, setFaqItems] = useState<FaqItem[]>(FAQ_DATA);
   const [openItemIds, setOpenItemIds] = useState<Array<number | string>>([1]); // Primeira pergunta aberta por padrão
   const [searchTerm, setSearchTerm] = useState("");
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const searchInputId = useId();
+  const faqSectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -116,7 +150,7 @@ export default function FAQ() {
               ? row.descricao_curta
               : undefined,
           imageUrl: getAvatarPublicUrl(row.imagem_url),
-          category: row.categoria || "geral",
+          category: row.categoria?.trim() || "geral",
         };
       });
 
@@ -139,7 +173,7 @@ export default function FAQ() {
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const hasSearch = normalizedSearch.length > 0;
 
-  const visibleFaq = hasSearch
+  const filteredFaq = hasSearch
     ? faqItems.filter(
         (item) =>
           item.question.toLowerCase().includes(normalizedSearch) ||
@@ -148,7 +182,32 @@ export default function FAQ() {
             .toLowerCase()
             .includes(normalizedSearch),
       )
-    : FAQ_DATA;
+    : faqItems;
+
+  const totalPages = Math.ceil(filteredFaq.length / ITEMS_PER_PAGE);
+  const safeCurrentPage =
+    totalPages > 0 ? Math.min(currentPage, totalPages) : 1;
+  const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
+  const visibleFaq = filteredFaq.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  const paginationEntries = getPaginationEntries(safeCurrentPage, totalPages);
+
+  const handleSearchChange = (value: string) => {
+    setSearchTerm(value);
+    setCurrentPage(1);
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    if (totalPages <= 0) return;
+    const clampedPage = Math.max(1, Math.min(nextPage, totalPages));
+    if (clampedPage === safeCurrentPage) return;
+
+    setCurrentPage(clampedPage);
+    setOpenItemIds([]);
+    faqSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  };
 
   const expandAll = () => {
     setOpenItemIds(visibleFaq.map((item) => item.id));
@@ -195,14 +254,14 @@ export default function FAQ() {
                 type="search"
                 placeholder="Pesquisar por palavra-chave (ex: matrícula, orçamento, Mercado Pago, campo)..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => handleSearchChange(e.target.value)}
                 aria-label="Buscar perguntas frequentes"
               />
               {searchTerm && (
                 <button
                   type="button"
                   className="faq-clear-search"
-                  onClick={() => setSearchTerm("")}
+                  onClick={() => handleSearchChange("")}
                   aria-label="Limpar busca"
                 >
                   ✕
@@ -232,6 +291,7 @@ export default function FAQ() {
 
           {/* CONTAINER AZUL PRINCIPAL DO FAQ (CONFORME DESIGN SOLICITADO) */}
           <section
+            ref={faqSectionRef}
             className="faq-accordion-card"
             aria-label="Lista de Perguntas Frequentes"
           >
@@ -324,20 +384,107 @@ export default function FAQ() {
                   <span className="empty-icon">🔎</span>
                   <h3>Nenhuma pergunta encontrada</h3>
                   <p>
-                    Não encontramos respostas correspondentes ao termo "
-                    {searchTerm}".
+                    {hasSearch
+                      ? `Não encontramos respostas correspondentes ao termo "${searchTerm.trim()}".`
+                      : "Nenhuma pergunta disponível no momento."}
                   </p>
-                  <button
-                    type="button"
-                    className="btn-reset-search"
-                    onClick={() => setSearchTerm("")}
-                  >
-                    Ver todas as perguntas
-                  </button>
+                  {hasSearch && (
+                    <button
+                      type="button"
+                      className="btn-reset-search"
+                      onClick={() => handleSearchChange("")}
+                    >
+                      Ver todas as perguntas
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           </section>
+
+          {totalPages > 1 && (
+            <nav
+              className="faq-pagination"
+              aria-label="Paginação das perguntas frequentes"
+            >
+              <div className="faq-pagination-controls">
+                <button
+                  type="button"
+                  className="faq-pagination-nav-btn"
+                  disabled={safeCurrentPage <= 1}
+                  onClick={() => handlePageChange(safeCurrentPage - 1)}
+                  aria-label="Página anterior"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2.5"
+                      d="M15 19l-7-7 7-7"
+                    />
+                  </svg>
+                </button>
+
+                <div className="faq-pagination-pages">
+                  {paginationEntries.map((entry, index) =>
+                    entry === "ellipsis" ? (
+                      <span
+                        key={`ellipsis-${index}`}
+                        className="faq-pagination-ellipsis"
+                        aria-hidden="true"
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={entry}
+                        type="button"
+                        className={`faq-pagination-page-btn ${entry === safeCurrentPage ? "is-active" : ""}`}
+                        onClick={() => handlePageChange(entry)}
+                        aria-label={`Ir para a página ${entry}`}
+                        aria-current={
+                          entry === safeCurrentPage ? "page" : undefined
+                        }
+                      >
+                        {entry}
+                      </button>
+                    ),
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="faq-pagination-nav-btn"
+                  disabled={safeCurrentPage >= totalPages}
+                  onClick={() => handlePageChange(safeCurrentPage + 1)}
+                  aria-label="Próxima página"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2.5"
+                      d="M9 5l7 7-7 7"
+                    />
+                  </svg>
+                </button>
+              </div>
+
+              <span className="faq-pagination-status" aria-live="polite">
+                Página {safeCurrentPage} de {totalPages}
+              </span>
+            </nav>
+          )}
 
           {/* Card Inferior: Suporte & Contato */}
           <div className="faq-contact-card">
