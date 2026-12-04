@@ -191,6 +191,7 @@
 
 .faq-accordion-card {
   width: 100%;
+  scroll-margin-top: 96px;
   background: linear-gradient(180deg, #0b50bd 0%, #084298 100%);
   border-radius: 18px;
   box-shadow: 0 16px 38px rgba(11, 80, 189, 0.22);
@@ -430,6 +431,113 @@
 }
 
 /* =========================================================
+   PAGINAÇÃO DO FAQ
+   ========================================================= */
+
+.faq-pagination {
+  width: 100%;
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.faq-pagination-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.faq-pagination-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.faq-pagination-nav-btn,
+.faq-pagination-page-btn {
+  min-width: 38px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Poppins", sans-serif;
+  font-size: 0.88rem;
+  font-weight: 700;
+  background-color: #ffffff;
+  color: #0b50bd;
+  border: 1.5px solid #cbd5e1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.15s ease;
+}
+
+.faq-pagination-nav-btn:hover:not(:disabled),
+.faq-pagination-page-btn:hover:not(:disabled) {
+  background-color: #eff6ff;
+  border-color: #93c5fd;
+  transform: translateY(-1px);
+}
+
+.faq-pagination-nav-btn:focus-visible,
+.faq-pagination-page-btn:focus-visible {
+  outline: 2px solid #0b50bd;
+  outline-offset: 2px;
+}
+
+.faq-pagination-nav-btn:disabled,
+.faq-pagination-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.faq-pagination-nav-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.faq-pagination-page-btn.is-active {
+  background: linear-gradient(135deg, #0b50bd 0%, #084298 100%);
+  border-color: #0b50bd;
+  color: #ffffff;
+  box-shadow: 0 6px 14px rgba(11, 80, 189, 0.28);
+}
+
+.faq-pagination-page-btn.is-active:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0a48ab 0%, #073985 100%);
+  border-color: #084298;
+  color: #ffffff;
+}
+
+.faq-pagination-ellipsis {
+  min-width: 24px;
+  text-align: center;
+  color: #64748b;
+  font-weight: 700;
+  user-select: none;
+}
+
+.faq-pagination-status {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+/* =========================================================
    CARD DE CONTATO / SUPORTE INFERIOR
    ========================================================= */
 
@@ -515,6 +623,14 @@
 @media (max-width: 640px) {
   .faq-main {
     padding: 24px 14px 48px;
+  }
+
+  .faq-pagination-nav-btn,
+  .faq-pagination-page-btn {
+    min-width: 34px;
+    height: 34px;
+    font-size: 0.82rem;
+    padding: 0 8px;
   }
 
   .faq-question-btn {
