@@ -43,6 +43,7 @@ export interface MensagemRow {
   created_at: string;
   remetente_nome?: string | null;
   remetente_lado?: RemetenteLado;
+  remetente_foto_url?: string | null;
 }
 
 export interface ArquivoChatRow {
@@ -80,6 +81,12 @@ export interface EnrichedConversa extends ConversaRow {
     nome: string;
     tipo_perfil: string;
     documento: string | null;
+    foto_url: string | null;
+  };
+  atendente?: {
+    id: string;
+    nome: string;
+    foto_url: string | null;
   };
 }
 
@@ -401,12 +408,55 @@ export async function listConversations(
       unreadMap.set(msg.conversa_id, (unreadMap.get(msg.conversa_id) ?? 0) + 1);
     }
 
-    const enriched: EnrichedConversa[] = (conversasRes.data ?? []).map(
-      (conv) => ({
+    const clientConversas = conversasRes.data ?? [];
+    const uniqueAttendantIds = Array.from(
+      new Set(
+        clientConversas
+          .map((c) => c.destinatario_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+
+    interface AttendantPerfilResumo {
+      id: string;
+      nome_ou_razao: string | null;
+      foto_url: string | null;
+    }
+
+    const attendantsMap = new Map<string, AttendantPerfilResumo>();
+    if (uniqueAttendantIds.length > 0) {
+      const { data: attendantsData, error: attendantsError } =
+        await supabaseAdmin
+          .from("perfis")
+          .select("id, nome_ou_razao, foto_url")
+          .in("id", uniqueAttendantIds)
+          .returns<AttendantPerfilResumo[]>();
+
+      if (attendantsError) {
+        throw new Error(
+          `Erro ao buscar perfis dos atendentes: ${attendantsError.message}`,
+        );
+      }
+
+      for (const attendant of attendantsData ?? []) {
+        attendantsMap.set(attendant.id, attendant);
+      }
+    }
+
+    const enriched: EnrichedConversa[] = clientConversas.map((conv) => {
+      const attendant = attendantsMap.get(conv.destinatario_id);
+      return {
         ...conv,
         unreadCount: unreadMap.get(conv.id) ?? 0,
-      }),
-    );
+        atendente: attendant
+          ? {
+              id: attendant.id,
+              nome: attendant.nome_ou_razao ?? "Life Topografia",
+              foto_url: attendant.foto_url?.trim() || null,
+            }
+          : undefined,
+      };
+    });
 
     return { isStaff: false, conversas: enriched };
   }
@@ -451,13 +501,14 @@ export async function listConversations(
     nome_ou_razao: string | null;
     tipo_perfil: string;
     cnpj: string | null;
+    foto_url: string | null;
   }
 
   const perfisMap = new Map<string, PerfilResumo>();
   if (uniqueClientIds.length > 0) {
     const { data: perfisData, error: perfisError } = await supabaseAdmin
       .from("perfis")
-      .select("id, nome_ou_razao, tipo_perfil, cnpj")
+      .select("id, nome_ou_razao, tipo_perfil, cnpj, foto_url")
       .in("id", uniqueClientIds)
       .returns<PerfilResumo[]>();
       
@@ -500,6 +551,7 @@ export async function listConversations(
             nome: perfil.nome_ou_razao ?? "Cliente sem nome",
             tipo_perfil: perfil.tipo_perfil,
             documento: perfil.cnpj ?? null,
+            foto_url: perfil.foto_url?.trim() || null,
           }
         : undefined,
     };
@@ -584,13 +636,14 @@ export async function getConversationMessages(
     id: string;
     nome_ou_razao: string | null;
     tipo_perfil: string | null;
+    foto_url: string | null;
   }
 
   const sendersMap = new Map<string, SenderPerfilRow>();
   if (uniqueSenderIds.length > 0) {
     const { data: sendersData, error: sendersError } = await supabaseAdmin
       .from("perfis")
-      .select("id, nome_ou_razao, tipo_perfil")
+      .select("id, nome_ou_razao, tipo_perfil, foto_url")
       .in("id", uniqueSenderIds)
       .returns<SenderPerfilRow[]>();
 
@@ -619,6 +672,7 @@ export async function getConversationMessages(
       ...msg,
       remetente_nome: sender?.nome_ou_razao?.trim() || null,
       remetente_lado: remetenteLado,
+      remetente_foto_url: sender?.foto_url?.trim() || null,
     };
   });
 

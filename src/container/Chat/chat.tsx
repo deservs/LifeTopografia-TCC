@@ -20,6 +20,7 @@ import {
 import DxfViewer from "../../components/DxfViewer/DxfViewer";
 import type { PaymentApprovedDetails } from "../../components/Pop-Up/Pagamento/pagamento.types";
 import { useAuth } from "../../hook/useAuth";
+import { getAvatarPublicUrl } from "../../utils/users/urlConversor";
 import {
   ChatApiError,
   checkProposalPaymentStatusApi,
@@ -82,8 +83,44 @@ interface AdminClientGroup {
   clientName: string;
   clientType: "pessoa" | "empresa";
   document: string;
+  avatarUrl?: string | null;
   lastInteractionTime: string;
   chats: AdminClientChatSummary[];
+}
+
+function ChatAvatarContent({
+  avatarUrl,
+  alt,
+  fallback,
+}: {
+  avatarUrl?: string | null;
+  alt: string;
+  fallback: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const resolvedUrl = avatarUrl ? getAvatarPublicUrl(avatarUrl) : undefined;
+  const canRenderImage = Boolean(resolvedUrl && failedUrl !== resolvedUrl);
+
+  if (!canRenderImage || !resolvedUrl) {
+    return <>{fallback}</>;
+  }
+
+  return (
+    <img
+      src={resolvedUrl}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailedUrl(resolvedUrl)}
+      style={{
+        width: "100%",
+        height: "100%",
+        objectFit: "cover",
+        borderRadius: "50%",
+        display: "block",
+      }}
+    />
+  );
 }
 
 const MAX_BUDGET_CENTS = 99_999_999_99;
@@ -704,6 +741,7 @@ export default function Chat() {
         clientName: string;
         clientType: "pessoa" | "empresa";
         document: string;
+        avatarUrl: string | null;
         chats: EnrichedConversa[];
       }
     >();
@@ -716,15 +754,20 @@ export default function Chat() {
       const docText = conv.cliente?.documento
         ? `${clientType === "empresa" ? "CNPJ" : "Doc."} ${conv.cliente.documento}`
         : "Documento não informado";
+      const clientAvatarUrl = conv.cliente?.foto_url ?? null;
 
       const group = byClient.get(clientId);
       if (group) {
+        if (!group.avatarUrl && clientAvatarUrl) {
+          group.avatarUrl = clientAvatarUrl;
+        }
         group.chats.push(conv);
       } else {
         byClient.set(clientId, {
           clientName: conv.cliente?.nome ?? "Cliente",
           clientType,
           document: docText,
+          avatarUrl: clientAvatarUrl,
           chats: [conv],
         });
       }
@@ -747,6 +790,7 @@ export default function Chat() {
         clientName: group.clientName,
         clientType: group.clientType,
         document: group.document,
+        avatarUrl: group.avatarUrl,
         lastInteractionTime: chats[0]?.lastMessageTime ?? "",
         chats,
       };
@@ -782,6 +826,10 @@ export default function Chat() {
 
   const activeClientOwnerId =
     activeConversaDetail?.remetente_id ?? activeConversa?.remetente_id ?? "";
+
+  const activeHeaderAvatarUrl = isStaff
+    ? (activeSelection?.client.avatarUrl ?? activeConversa?.cliente?.foto_url)
+    : activeConversa?.atendente?.foto_url;
 
   const currentChatTitle = isStaff
     ? activeSelection
@@ -1727,7 +1775,13 @@ export default function Chat() {
                           >
                             <div className="conversation-avatar-box is-compact">
                               <div className="conversation-avatar">
-                                {client.clientName.charAt(0).toUpperCase()}
+                                <ChatAvatarContent
+                                  avatarUrl={client.avatarUrl}
+                                  alt=""
+                                  fallback={client.clientName
+                                    .charAt(0)
+                                    .toUpperCase()}
+                                />
                               </div>
                               {hasOpenChat && (
                                 <span
@@ -1844,7 +1898,11 @@ export default function Chat() {
                       >
                         <div className="conversation-avatar-box">
                           <div className="conversation-avatar brand-avatar">
-                            LT
+                            <ChatAvatarContent
+                              avatarUrl={conv.atendente?.foto_url}
+                              alt=""
+                              fallback="LT"
+                            />
                           </div>
                           {!closed && (
                             <span
@@ -1941,9 +1999,15 @@ export default function Chat() {
                       className={`active-attendant-avatar ${isStaff ? "" : "brand-avatar"}`}
                       aria-hidden="true"
                     >
-                      {isStaff
-                        ? currentChatTitle.charAt(0).toUpperCase()
-                        : "LT"}
+                      <ChatAvatarContent
+                        avatarUrl={activeHeaderAvatarUrl}
+                        alt=""
+                        fallback={
+                          isStaff
+                            ? currentChatTitle.charAt(0).toUpperCase()
+                            : "LT"
+                        }
+                      />
                       {!activeChatIsClosed && (
                         <span
                           className="online-indicator"
@@ -2184,6 +2248,15 @@ export default function Chat() {
                         msg.tipo_mensagem === "TEXTO" &&
                         isRejectedProposalTextMessage(msg.conteudo);
 
+                      const senderAvatarUrl =
+                        msg.remetente_foto_url ??
+                        (msg.remetente_id === activeClientOwnerId
+                          ? (activeSelection?.client.avatarUrl ??
+                            activeConversa?.cliente?.foto_url)
+                          : msg.remetente_id === activeConversa?.destinatario_id
+                            ? activeConversa?.atendente?.foto_url
+                            : undefined);
+
                       return (
                         <div
                           key={msg.id}
@@ -2194,7 +2267,11 @@ export default function Chat() {
                               className="message-sender-avatar"
                               aria-hidden="true"
                             >
-                              {senderName.charAt(0).toUpperCase()}
+                              <ChatAvatarContent
+                                avatarUrl={senderAvatarUrl}
+                                alt=""
+                                fallback={senderName.charAt(0).toUpperCase()}
+                              />
                             </div>
                           )}
 
