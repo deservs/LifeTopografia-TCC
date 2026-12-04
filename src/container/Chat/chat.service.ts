@@ -1,5 +1,6 @@
 import { jwt } from "zod";
 import { apiRequest } from "../../lib/apiClient";
+import { getAvatarPublicUrl } from "../../utils/users/urlConversor";
 import type {
   PaymentBrickSubmitPayload,
   PaymentPixStatusResult,
@@ -43,6 +44,12 @@ export interface EnrichedConversa extends ConversaRow {
     nome: string;
     tipo_perfil: string;
     documento: string | null;
+    foto_url?: string | null;
+  };
+  atendente?: {
+    id: string;
+    nome: string;
+    foto_url?: string | null;
   };
 }
 
@@ -58,6 +65,7 @@ export interface MensagemRow {
   created_at: string;
   remetente_nome?: string | null;
   remetente_lado?: RemetenteLado;
+  remetente_foto_url?: string | null;
 }
 
 export interface ArquivoChatRow {
@@ -229,7 +237,28 @@ export async function fetchConversations(
     );
   }
 
-  return response.data;
+  return {
+    ...response.data,
+    conversas: (response.data.conversas ?? []).map((conv) => ({
+      ...conv,
+      ...(conv.cliente
+        ? {
+            cliente: {
+              ...conv.cliente,
+              foto_url: getAvatarPublicUrl(conv.cliente.foto_url) ?? null,
+            },
+          }
+        : {}),
+      ...(conv.atendente
+        ? {
+            atendente: {
+              ...conv.atendente,
+              foto_url: getAvatarPublicUrl(conv.atendente.foto_url) ?? null,
+            },
+          }
+        : {}),
+    })),
+  };
 }
 
 export async function fetchConversationMessages(
@@ -251,7 +280,13 @@ export async function fetchConversationMessages(
     );
   }
 
-  return response.data;
+  return {
+    ...response.data,
+    mensagens: (response.data.mensagens ?? []).map((msg) => ({
+      ...msg,
+      remetente_foto_url: getAvatarPublicUrl(msg.remetente_foto_url) ?? null,
+    })),
+  };
 }
 
 export async function sendTextMessageApi(
