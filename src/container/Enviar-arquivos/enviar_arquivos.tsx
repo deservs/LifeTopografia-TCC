@@ -241,8 +241,7 @@ export default function EnviarArquivos() {
         const blob = await pdfResponse.blob();
         if (cancelled) return;
 
-        const resolvedName =
-          target.fileName || nomeArquivo || "matricula.pdf";
+        const resolvedName = target.fileName || nomeArquivo || "matricula.pdf";
         const pdfFile = new File([blob], resolvedName, {
           type: "application/pdf",
         });
@@ -398,8 +397,7 @@ export default function EnviarArquivos() {
     setResultadoDxf(null);
 
     try {
-      const nomeBase =
-        arquivoNome.replace(/\.pdf$/i, "").trim() || "matricula";
+      const nomeBase = arquivoNome.replace(/\.pdf$/i, "").trim() || "matricula";
       const fileName = `${nomeBase}_${terreno.id}.dxf`;
       const { stringDxf, avisos } = await gerarDXFString(
         terreno.resultado,
@@ -466,8 +464,7 @@ export default function EnviarArquivos() {
     setResultadoDxf(null);
 
     try {
-      const nomeBase =
-        arquivoNome.replace(/\.pdf$/i, "").trim() || "matricula";
+      const nomeBase = arquivoNome.replace(/\.pdf$/i, "").trim() || "matricula";
       const fileName = `${nomeBase}_todos_terrenos.dxf`;
       const { stringDxf, avisos } = await gerarDXFStringMultiplosTerrenos(
         itensValidos,
@@ -833,7 +830,6 @@ export default function EnviarArquivos() {
                 <span style={{ color: "#9ca3af", fontSize: "13px" }}>
                   ({formatarTamanho(tamanhoBytes)})
                 </span>
-
               </div>
             </div>
 
@@ -841,7 +837,8 @@ export default function EnviarArquivos() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 380px), 1fr))",
+                gridTemplateColumns:
+                  "repeat(auto-fit, minmax(min(100%, 380px), 1fr))",
                 gap: "clamp(16px, 2.5vw, 24px)",
                 alignItems: "start",
               }}
@@ -1384,6 +1381,11 @@ export default function EnviarArquivos() {
             <p style={{ margin: "4px 0 0 0", fontSize: "14px" }}>
               {ocrPipeline.progresso}
             </p>
+            <p style={{ margin: "4px 0 0 0", fontSize: "14px" }}>
+              Recomanda-se verificar se o PDF está corrompido ou se as páginas
+              selecionadas estão corretas. Tente novamente ou retorne para
+              ajustar os intervalos de páginas.
+            </p>
             <button
               type="button"
               onClick={() => setEtapa("configuracao")}
@@ -1401,7 +1403,7 @@ export default function EnviarArquivos() {
                 fontWeight: "600",
               }}
             >
-              ← Voltar para configuração de páginas
+              Voltar para configuração de páginas
             </button>
           </div>
         )}
@@ -1552,9 +1554,7 @@ export default function EnviarArquivos() {
                     cursor: "pointer",
                   }}
                 >
-                  {mostrarPdfNoResultado
-                    ? "Ocultar PDF"
-                    : "Ver PDF Original"}
+                  {mostrarPdfNoResultado ? "Ocultar PDF" : "Ver PDF Original"}
                 </button>
 
                 <button
@@ -1825,13 +1825,9 @@ export default function EnviarArquivos() {
                         <button
                           type="button"
                           onClick={() => void handleAprovarEEnviarNoChat()}
-                          disabled={
-                            enviandoDxfChat || Boolean(dxfEnviadoChat)
-                          }
+                          disabled={enviandoDxfChat || Boolean(dxfEnviadoChat)}
                           style={{
-                            background: dxfEnviadoChat
-                              ? "#047857"
-                              : "#059669",
+                            background: dxfEnviadoChat ? "#047857" : "#059669",
                             color: "#ffffff",
                             border: "none",
                             padding: "9px 16px",
