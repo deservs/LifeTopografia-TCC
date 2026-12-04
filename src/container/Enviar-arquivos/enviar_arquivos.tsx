@@ -1388,7 +1388,7 @@ export default function EnviarArquivos() {
             </p>
             <button
               type="button"
-              onClick={() => setEtapa("configuracao")}
+              onClick={() => navigate("/chat")}
               style={{
                 marginTop: "10px",
                 background: "#fee2e2",
@@ -1403,7 +1403,7 @@ export default function EnviarArquivos() {
                 fontWeight: "600",
               }}
             >
-              Voltar para configuração de páginas
+              Voltar para a página de chat
             </button>
           </div>
         )}
