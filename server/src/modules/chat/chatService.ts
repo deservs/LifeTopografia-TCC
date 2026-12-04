@@ -850,8 +850,8 @@ export async function respondBudgetProposal(
 
   const confirmationText =
     decision === "ACEITA"
-      ? `✓ Proposta "${parsed.serviceTitle}" aceita! Prosseguindo para pagamento.`
-      : `✕ Proposta "${parsed.serviceTitle}" recusada. Aguardando ajustes no escopo.`;
+      ? `Proposta "${parsed.serviceTitle}" aceita! Prosseguindo para pagamento.`
+      : `Proposta "${parsed.serviceTitle}" entrou em renegociação.`;
 
   const [statusRes, confirmMsgRes] = await Promise.all([
     supabaseAdmin

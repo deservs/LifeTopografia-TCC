@@ -184,6 +184,15 @@ function isStatusClosed(status?: StatusProjeto): boolean {
   return status === "CONCLUIDO" || status === "CANCELADO";
 }
 
+function isRejectedProposalTextMessage(conteudo: string): boolean {
+  const trimmed = conteudo.trim();
+  return (
+    (trimmed.startsWith("Proposta") &&
+      trimmed.toLowerCase().includes("renegociação")) ||
+    trimmed.startsWith("Motivo da renegociação (")
+  );
+}
+
 function mergeUniqueMessages(
   current: MensagemRow[],
   incoming: MensagemRow[],
@@ -2171,6 +2180,10 @@ export default function Chat() {
                               ? "rejected"
                               : "pending";
 
+                      const isRejectedProposalNotice =
+                        msg.tipo_mensagem === "TEXTO" &&
+                        isRejectedProposalTextMessage(msg.conteudo);
+
                       return (
                         <div
                           key={msg.id}
@@ -2187,14 +2200,39 @@ export default function Chat() {
 
                           <div
                             className={`message-bubble ${isUser ? "bubble--user" : "bubble--attendant"}`}
+                            style={
+                              isRejectedProposalNotice
+                                ? {
+                                    backgroundColor: "#fef3c7",
+                                    color: "#92400e",
+                                    border: "1px solid #f59e0b",
+                                  }
+                                : undefined
+                            }
                           >
-                            <span className="message-sender-label">
+                            <span
+                              className="message-sender-label"
+                              style={
+                                isRejectedProposalNotice
+                                  ? { color: "#78350f" }
+                                  : undefined
+                              }
+                            >
                               {senderName}
                             </span>
 
                             {/* Texto */}
                             {msg.tipo_mensagem === "TEXTO" && (
-                              <p className="message-text">{msg.conteudo}</p>
+                              <p
+                                className="message-text"
+                                style={
+                                  isRejectedProposalNotice
+                                    ? { whiteSpace: "pre-line" }
+                                    : undefined
+                                }
+                              >
+                                {msg.conteudo}
+                              </p>
                             )}
 
                             {/* Arquivo (PDF ou DXF) */}
@@ -2286,6 +2324,15 @@ export default function Chat() {
                                     </span>
                                     <span
                                       className={`budget-status-badge status-${budgetBadgeStatus}`}
+                                      style={
+                                        budgetPayload.status === "REJEITADA"
+                                          ? {
+                                              backgroundColor: "#fef3c7",
+                                              color: "#92400e",
+                                              border: "1px solid #f59e0b",
+                                            }
+                                          : undefined
+                                      }
                                     >
                                       {budgetPayload.status === "PENDENTE" &&
                                         "⏳ Aguardando Aprovação"}
@@ -2400,7 +2447,16 @@ export default function Chat() {
                                 </div>
                               )}
 
-                            <span className="message-time">{timeLabel}</span>
+                            <span
+                              className="message-time"
+                              style={
+                                isRejectedProposalNotice
+                                  ? { color: "#92400e" }
+                                  : undefined
+                              }
+                            >
+                              {timeLabel}
+                            </span>
                           </div>
                         </div>
                       );
